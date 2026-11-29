@@ -48,7 +48,7 @@ func TestAskWaitsReplyAndSessions(t *testing.T) {
 		t.Fatalf("%q", out)
 	}
 	out = captureStdout(t, func() error { return messageCommand("sessions", nil) })
-	if !strings.Contains(out, "mail       assistant Mail") || !strings.Contains(out, "codex:ab") {
+	if !strings.Contains(out, "mail       assistant Mail") || !strings.Contains(out, "abcdef12   session") {
 		t.Fatalf("%q", out)
 	}
 	if err := messageCommand("ask", []string{"mail"}); err == nil {
@@ -76,6 +76,7 @@ func TestTheMailboxStandsInForTheNetwork(t *testing.T) {
 			for _, e := range entries {
 				if strings.HasSuffix(e.Name(), ".req") {
 					data, _ := os.ReadFile(filepath.Join(box, e.Name()))
+					os.Remove(filepath.Join(box, e.Name()))
 					if !strings.Contains(string(data), `"token":"tok"`) || !strings.Contains(string(data), `"path":"targets"`) {
 						return
 					}

@@ -22,6 +22,14 @@ export type Target = {
 export const sessionToken = (id: string) =>
   (id.includes(":") ? id.slice(id.indexOf(":") + 1) : id).slice(0, 8);
 
+// "%" starts a name after the start, a space, a Chinese character or
+// punctuation, or an opening bracket or quote; not after a letter, a digit
+// or a link's "/" ("60%", "a%b", "/%20" stay text). A name is what tokens
+// are made of: letters, digits, "_", ".", ":" and "-"; anything else (a
+// comma, Chinese text) ends it.
+const LEAD = "(^|[\\s\\u3000-\\u303f\\u3400-\\u9fff\\uff00-\\uffef(（\"“「'])";
+const NAME = "[\\w.:-]";
+
 export type TargetTrigger = {
   kind: "%";
   delegate: boolean;
@@ -35,9 +43,9 @@ export function targetTrigger(
   caret: number,
 ): TargetTrigger | null {
   const before = text.slice(0, caret);
-  const m = /(^|\s)([%％]{1,2})([^\s%％]*)$/.exec(before);
+  const m = new RegExp(`${LEAD}([%％]{1,2})(${NAME}*)$`).exec(before);
   if (!m) return null;
-  const word = /[^\s]*/.exec(text.slice(caret))![0];
+  const word = new RegExp(`^${NAME}*`).exec(text.slice(caret))![0];
   return {
     kind: "%",
     delegate: m[2].length === 2,
@@ -107,15 +115,19 @@ export type Mention = {
 // The targets named in the text; a "%word" that names none stays text.
 export function mentions(text: string, targets: Target[]): Mention[] {
   const out: Mention[] = [];
-  for (const m of text.matchAll(/(^|\s)([%％]{1,2})([^\s%％]+)/g)) {
-    const target = resolve(m[3], targets);
+  for (const m of text.matchAll(
+    new RegExp(`${LEAD}([%％]{1,2})(${NAME}+)`, "g"),
+  )) {
+    // A name ends before a full stop or colon that ends the sentence.
+    const name = m[3].replace(/[.:-]+$/, "");
+    const target = resolve(name, targets);
     if (!target) continue;
     const start = m.index! + m[1].length;
     out.push({
       target,
       delegate: m[2].length === 2,
       start,
-      end: start + m[2].length + m[3].length,
+      end: start + m[2].length + name.length,
     });
   }
   return out;
@@ -152,6 +164,9 @@ export function routeTargets(
   for (const m of found) {
     out += text.slice(at, m.start) + (delegate ? m.target.name : "");
     at = m.end;
+    // Sent elsewhere, a name goes with one space after it; nothing else
+    // of the text changes (indentation, code).
+    if (!delegate && text[at] === " ") at++;
   }
   out += text.slice(at);
   const list = unique(found.map((m) => m.target));
@@ -166,7 +181,7 @@ export function routeTargets(
       text: out.trim() + "\n\n" + notes.join("\n"),
     };
   }
-  const body = out.replace(/[ \t]{2,}/g, " ").trim();
+  const body = out.trim();
   if (!body)
     return { kind: "error", message: "Write the message after the name." };
   const quoted = from.replace(/["\n\]]/g, " ").trim();

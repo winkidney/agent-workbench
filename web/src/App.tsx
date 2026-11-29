@@ -787,31 +787,43 @@ export default function App() {
     ],
     [assistantList, sessions, sidebarPrefs.prefs],
   );
-  // "%name …": the message goes there, not into this session.
+  // "%name …": the message goes there, not into this session. Each target
+  // is sent to on its own: when some fail, the note says which (the text
+  // is not put back, so a retry does not reach the others twice).
   const sendDirect = async (to: Target[], text: string) => {
-    let open: string | undefined;
-    let queued = false;
-    for (const t of to) {
-      if (t.kind === "assistant") {
-        const s = await api<{ id: string; queued?: boolean }>(
-          `assistants/${encodeURIComponent(t.id)}/message`,
-          "POST",
-          { text },
-        );
-        open ??= s.id;
-      } else {
-        const v = await api<{ queued?: boolean }>(
-          `sessions/${encodeURIComponent(t.id)}/send`,
-          "POST",
-          { text, queue: true },
-        );
-        queued ||= !!v?.queued;
-        open ??= t.id;
-      }
-    }
+    const results = await Promise.allSettled(
+      to.map((t) =>
+        t.kind === "assistant"
+          ? api<{ id: string; queued?: boolean }>(
+              `assistants/${encodeURIComponent(t.id)}/message`,
+              "POST",
+              { text },
+            ).then((s) => ({ session: s.id, queued: !!s.queued }))
+          : api<{ queued?: boolean }>(
+              `sessions/${encodeURIComponent(t.id)}/send`,
+              "POST",
+              { text, queue: true },
+            ).then((v) => ({ session: t.id, queued: !!v?.queued })),
+      ),
+    );
+    const ok = results.flatMap((r, i) =>
+      r.status === "fulfilled" ? [{ target: to[i], ...r.value }] : [],
+    );
+    const failed = results.flatMap((r, i) =>
+      r.status === "rejected"
+        ? [
+            `${to[i].name} (${r.reason instanceof Error ? r.reason.message : String(r.reason)})`,
+          ]
+        : [],
+    );
+    if (!ok.length) throw new Error("Not sent: " + failed.join("; "));
+    const queued = ok.some((o) => o.queued);
+    const first = ok[0].session;
     return {
-      text: `${queued ? "Queued for" : "Sent to"} ${to.map((t) => t.name).join(", ")}`,
-      open: open ? () => selectSession(open!) : undefined,
+      text:
+        `${queued ? "Queued for" : "Sent to"} ${ok.map((o) => o.target.name).join(", ")}` +
+        (failed.length ? `. Not sent to ${failed.join("; ")}` : ""),
+      open: () => selectSession(first),
     };
   };
   // Assistants used before they are set up (lib/assistants.ts).
@@ -2035,7 +2047,19 @@ export default function App() {
                 goal={goal}
                 inputRef={composerRef}
                 onSend={sendMessage}
-                targets={messageTargets.filter((t) => t.id !== current.id)}
+                targets={messageTargets.filter(
+                  (t) =>
+                    t.id !== current.id &&
+                    // Not the assistant whose conversation this is.
+                    !(
+                      t.kind === "assistant" &&
+                      assistantList.assistants.some(
+                        (a) =>
+                          a.dir === t.id &&
+                          (a.current === current.id || a.path === current.cwd),
+                      )
+                    ),
+                )}
                 fromTitle={sessionTitle(current.id)}
                 onDirect={sendDirect}
                 onCommand={runCommand}

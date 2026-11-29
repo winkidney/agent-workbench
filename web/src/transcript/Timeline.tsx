@@ -851,26 +851,34 @@ export function Timeline({
 
 // Who sent another agent's message, and its session (GET /api/messages).
 function AgentHead({ label }: { label: AgentLabel }) {
+  const [gone, setGone] = useState("");
   const open = () =>
     api<{ from?: string; toSession?: string }>(`messages/${label.message}`)
       .then((v) => {
         const id = label.kind === "from" ? v.from : v.toSession;
         if (id) openSessionLater(id);
+        else
+          setGone("it came from no session (a terminal or a background run)");
       })
-      .catch(() => {});
+      .catch((e) => setGone(e instanceof Error ? e.message : String(e)));
   return (
     <span className="user-routine user-agent">
       <MessagesSquare size={12} aria-hidden />
       {label.kind === "from"
         ? `From ${label.who}${label.expects ? " · waits for the answer" : ""}`
         : `Answer from ${label.who}`}
-      <button
-        type="button"
-        className="user-agent-open"
-        onClick={() => void open()}
-      >
-        Open
-      </button>
+      {gone ? (
+        <span className="subtle"> · {gone}</span>
+      ) : (
+        <button
+          type="button"
+          className="user-agent-open"
+          aria-label={`Open the session of ${label.who}`}
+          onClick={() => void open()}
+        >
+          Open
+        </button>
+      )}
     </span>
   );
 }

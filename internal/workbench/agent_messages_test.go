@@ -1,6 +1,9 @@
 package workbench
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +76,7 @@ func TestAnAskIsAnsweredByItself(t *testing.T) {
 	end("codex:nb", "The build is green.", "completed")
 	msgWait(t, "the answer reached na", func() bool { return len(sent("na")) == 1 })
 	back := sent("na")[0]
-	if !strings.HasPrefix(back, "[Reply from ") || !strings.Contains(back, "to your message "+id+"]") || !strings.HasSuffix(back, "The build is green.") || !strings.Contains(back, "session codex:nb") {
+	if !strings.HasPrefix(back, "[Reply from ") || !strings.Contains(back, "to your message "+id+"]") || !strings.HasSuffix(back, "The build is green.") || !strings.Contains(back, "· session nb ·") {
 		t.Fatalf("sender got %q", back)
 	}
 	v, _ := m.AgentMessageNow(id)
@@ -159,6 +162,7 @@ func TestMessagesAfterARestart(t *testing.T) {
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	m.store.saveMessage(AgentMessage{ID: "m-q", Kind: "ask", From: "codex:na", FromLabel: "na", To: "codex:nb", ToLabel: "nb", Text: "Queued before", Status: "queued", Created: now})
 	m.store.saveMessage(AgentMessage{ID: "m-w", Kind: "ask", From: "codex:na", FromLabel: "na", To: "codex:nb", ToLabel: "nb", ToSession: "codex:nb", Text: "Half done", Status: "working", Created: now})
+	m.started = time.Now().Add(time.Second)
 	m.recoverMessages()
 	msgWait(t, "re-sent", func() bool { return len(sent("nb")) == 1 })
 	if !strings.Contains(sent("nb")[0], "Queued before") {
@@ -196,5 +200,42 @@ func TestSessionsStartedByMessagesAreNamed(t *testing.T) {
 		if got := messageTitleOf(text); got != want {
 			t.Errorf("%q: %q", text, got)
 		}
+	}
+}
+
+// A request in the mailbox that cannot be made into one is answered as
+// such; it never takes the workbench down. One that can is served with
+// the token checked.
+func TestTheMailboxAnswersEveryRequest(t *testing.T) {
+	m, _ := fixture(t)
+	s := &Server{Manager: m, agentToken: "tok"}
+	dir := t.TempDir()
+	read := func(id string) MailboxResponse {
+		var r MailboxResponse
+		b, err := os.ReadFile(filepath.Join(dir, id+".res"))
+		if err != nil {
+			t.Fatalf("%s: no answer", id)
+		}
+		json.Unmarshal(b, &r)
+		return r
+	}
+	for id, req := range map[string]string{
+		"bad-path":   `{"method":"POST","path":"messages/m-1 2/reply","token":"tok"}`,
+		"bad-escape": `{"method":"GET","path":"messages/%zz","token":"tok"}`,
+		"bad-method": `{"method":"G T","path":"targets","token":"tok"}`,
+		"not-json":   `{`,
+	} {
+		s.answerMailbox(dir, id, []byte(req))
+		if r := read(id); r.Status < 400 {
+			t.Errorf("%s: %+v", id, r)
+		}
+	}
+	s.answerMailbox(dir, "no-token", []byte(`{"method":"GET","path":"targets","token":"nope"}`))
+	if r := read("no-token"); r.Status != 403 {
+		t.Fatalf("without the token: %+v", r)
+	}
+	s.answerMailbox(dir, "ok", []byte(`{"method":"GET","path":"targets","token":"tok"}`))
+	if r := read("ok"); r.Status != 200 {
+		t.Fatalf("with the token: %+v", r)
 	}
 }

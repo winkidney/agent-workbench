@@ -119,7 +119,9 @@ type Manager struct {
 	metaMu   sync.Mutex
 	metadata map[string]metadata
 	// Agents' messages are read, changed and written under it.
-	msgMu    sync.Mutex
+	msgMu sync.Mutex
+	// When routines began: agents' messages left before then are recovered.
+	started  time.Time
 	mu       sync.Mutex
 	store    *Store
 	sessions map[string]*runtime
@@ -1266,6 +1268,11 @@ func (m *Manager) stop(id string, sleep, background bool) error {
 		r.queuePaused = true
 		m.emitQueue(r)
 	}
+	// A turn stopped with its session: what it handled ends here.
+	if run := r.routineRun; run != "" && r.turn {
+		r.routineRun = ""
+		go m.endTagged(run, r.session.ID, "its session was stopped")
+	}
 	proc := r.proc
 	r.proc = nil
 	r.ready = false
@@ -1321,6 +1328,8 @@ func (m *Manager) exited(id string, generation int, err error) {
 		return
 	}
 	m.flushDelta(r)
+	// Paused by the user before (an interrupt), it stays so.
+	pausedBefore := r.queuePaused
 	if len(r.queue) > 0 && !r.queuePaused {
 		r.queuePaused = true
 		m.emitQueue(r)
@@ -1336,7 +1345,7 @@ func (m *Manager) exited(id string, generation int, err error) {
 	}
 	// An agent's message first in a queue the engine's exit paused goes
 	// on once by itself (the user did not stop it); again only by the user.
-	if len(r.queue) > 0 && r.queuePaused && !r.messageResumed && (strings.HasPrefix(r.queue[0].Routine, msgTag) || strings.HasPrefix(r.queue[0].Routine, repTag)) {
+	if len(r.queue) > 0 && r.queuePaused && !pausedBefore && !r.messageResumed && (strings.HasPrefix(r.queue[0].Routine, msgTag) || strings.HasPrefix(r.queue[0].Routine, repTag)) {
 		r.messageResumed = true
 		id := r.session.ID
 		time.AfterFunc(2*time.Second, func() { m.ResumeQueue(id) })

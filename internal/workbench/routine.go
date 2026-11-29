@@ -842,6 +842,7 @@ func (m *Manager) RunRoutines(ctx context.Context) {
 	m.ensureShared()
 	// Agents' messages queued before a restart go out again (queues live in
 	// memory), once sessions are known.
+	m.started = time.Now()
 	time.AfterFunc(3*time.Second, m.recoverMessages)
 	// Installed assistants' catalogs: what they could update, daily.
 	go m.updateLoop(ctx.Done())

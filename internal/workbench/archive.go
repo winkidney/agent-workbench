@@ -28,6 +28,16 @@ func (m *Manager) Delete(id string) error {
 func (m *Manager) forgetDeleted(id string) error {
 	m.endTerminals(id, "session deleted")
 	m.mu.Lock()
+	if r := m.find(id); r != nil {
+		for _, q := range r.queue {
+			if q.Routine != "" {
+				go m.endTagged(q.Routine, id, "its session was deleted")
+			}
+		}
+		if r.routineRun != "" {
+			go m.endTagged(r.routineRun, id, "its session was deleted")
+		}
+	}
 	delete(m.sessions, id)
 	m.mu.Unlock()
 	if err := m.store.Forget(id); err != nil {

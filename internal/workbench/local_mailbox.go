@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -103,7 +104,9 @@ func (s *Server) serveMailbox(ctx context.Context) {
 				}
 				continue
 			}
-			if !info.Mode().IsRegular() || info.Size() > 1<<20 {
+			// Too old: its command has given up (and may have tried again);
+			// done now, it would surprise.
+			if !info.Mode().IsRegular() || info.Size() > 1<<20 || time.Since(info.ModTime()) > 2*time.Minute {
 				os.Remove(path)
 				continue
 			}
@@ -118,24 +121,40 @@ func (s *Server) serveMailbox(ctx context.Context) {
 }
 
 func (s *Server) answerMailbox(dir, id string, data []byte) {
-	var req MailboxRequest
 	res := MailboxResponse{Status: 400, Body: "a request the workbench cannot read"}
-	if json.Unmarshal(data, &req) == nil && !strings.Contains(req.Path, "..") {
-		body := []byte(req.Body)
-		if len(body) == 0 {
-			body = nil
+	defer func() {
+		// Whatever a request holds, it never takes the workbench down.
+		if v := recover(); v != nil {
+			res = MailboxResponse{Status: 500, Body: fmt.Sprint("the request failed: ", v)}
 		}
-		r := httptest.NewRequest(req.Method, "/api/local/"+strings.TrimPrefix(req.Path, "/"), bytes.NewReader(body))
-		r.RemoteAddr = "127.0.0.1:1"
-		r.Header.Set(agentHeader, req.Token)
-		r.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		s.localAgentAPI(w, r)
-		res = MailboxResponse{Status: w.Code, Body: w.Body.String()}
+		b, _ := json.Marshal(res)
+		tmp := filepath.Join(dir, id+".res.tmp")
+		if os.WriteFile(tmp, b, 0o600) == nil {
+			os.Rename(tmp, filepath.Join(dir, id+".res"))
+		}
+	}()
+	var req MailboxRequest
+	if json.Unmarshal(data, &req) != nil || strings.Contains(req.Path, "..") {
+		return
 	}
-	b, _ := json.Marshal(res)
-	tmp := filepath.Join(dir, id+".res.tmp")
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		os.Rename(tmp, filepath.Join(dir, id+".res"))
+	switch req.Method {
+	case "GET", "POST", "PUT", "DELETE":
+	default:
+		return
 	}
+	body := []byte(req.Body)
+	if len(body) == 0 {
+		body = nil
+	}
+	r, err := http.NewRequest(req.Method, "http://127.0.0.1/api/local/"+strings.TrimPrefix(req.Path, "/"), bytes.NewReader(body))
+	if err != nil {
+		res.Body = err.Error()
+		return
+	}
+	r.RemoteAddr = "127.0.0.1:1"
+	r.Header.Set(agentHeader, req.Token)
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.localAgentAPI(w, r)
+	res = MailboxResponse{Status: w.Code, Body: w.Body.String()}
 }

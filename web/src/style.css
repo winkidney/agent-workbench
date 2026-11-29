@@ -7246,7 +7246,8 @@ span.heartbeat.compact {
   background: none;
   color: var(--muted-foreground);
   cursor: pointer;
-  padding: 0 4px;
+  padding: 2px 8px;
+  min-height: 24px;
 }
 .target-chip button:focus-visible {
   outline: 2px solid var(--ring);

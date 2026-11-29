@@ -176,6 +176,10 @@ export function Composer({
   const open = (!!t || !!tt) && !dismissed && !session.readOnly;
   const query = t?.query ?? tt?.query;
   useEffect(() => setActive(0), [t?.kind, tt?.delegate, query]);
+  // The list changed under the selection (sessions came and went).
+  useEffect(() => {
+    if (active >= shown.length) setActive(0);
+  }, [shown.length, active]);
   const named = targets?.length ? mentions(prompt, targets) : [];
   const [targetError, setTargetError] = useState("");
   // What a "%name" message did: "Sent to Moss", with Open.
@@ -188,7 +192,7 @@ export function Composer({
     const t = setTimeout(() => setSentNote(null), 8000);
     return () => clearTimeout(t);
   }, [sentNote]);
-  useEffect(() => setTargetError(""), [prompt]);
+
   const syncCaret = (el: HTMLTextAreaElement) => setCaret(el.selectionStart);
   const pick = (item: Item) => {
     if (!t && !tt) return;
@@ -260,6 +264,10 @@ export function Composer({
     if (to.kind === "error") return setTargetError(to.message);
     if (to.kind === "direct") {
       if (!onDirect) return;
+      if (images.ready.length)
+        return setTargetError(
+          "Images and files go with a message to this session: send them without %name.",
+        );
       setPrompt("");
       return onDirect(to.targets, to.text)
         .then(setSentNote)
@@ -346,9 +354,11 @@ export function Composer({
         </div>
       )}
       {(named.length > 0 || targetError) && !readOnly && (
-        <div className="target-bar" role="status">
+        <div className="target-bar">
           {targetError ? (
-            <span className="error-text">{targetError}</span>
+            <span className="error-text" role="alert">
+              {targetError}
+            </span>
           ) : (
             <>
               <span className="subtle">
@@ -363,13 +373,17 @@ export function Composer({
                     type="button"
                     aria-label={`Remove ${m.target.name}`}
                     onMouseDown={(e) => e.preventDefault()}
-                    onClick={() =>
-                      setPrompt(
-                        (
-                          prompt.slice(0, m.start) + prompt.slice(m.end)
-                        ).replace(/^ /, ""),
-                      )
-                    }
+                    onClick={() => {
+                      // The name and one space after it.
+                      const end = prompt[m.end] === " " ? m.end + 1 : m.end;
+                      const next = prompt.slice(0, m.start) + prompt.slice(end);
+                      flushSync(() => {
+                        setPrompt(next);
+                        setCaret(m.start);
+                      });
+                      ref.current?.focus();
+                      ref.current?.setSelectionRange(m.start, m.start);
+                    }}
                   >
                     ×
                   </button>
@@ -460,6 +474,8 @@ export function Composer({
             setPrompt(e.target.value);
             syncCaret(e.target);
             setDismissed(false);
+            // Cleared by typing only: a failed send puts the text back.
+            setTargetError("");
           }}
           onSelect={(e) => syncCaret(e.currentTarget)}
           onPaste={(e) => {

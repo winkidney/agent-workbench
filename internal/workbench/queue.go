@@ -145,7 +145,7 @@ func (m *Manager) RemoveQueued(id, qid string) error {
 	for i, q := range r.queue {
 		if q.ID == qid {
 			if q.Routine != "" {
-				go m.routineTurnEnded(q.Routine, id, true, "removed from the queue", "")
+				go m.endTagged(q.Routine, id, "the user removed it from the queue")
 			}
 			r.queue = append(r.queue[:i], r.queue[i+1:]...)
 			if len(r.queue) == 0 {

@@ -123,4 +123,31 @@ describe("% targets", () => {
     expect(routeTargets("%moss %%main x", targets, "T").kind).toBe("error");
     expect(routeTargets("%moss", targets, "T").kind).toBe("error");
   });
+
+  it("ends a name at punctuation or Chinese, and starts one after Chinese", () => {
+    expect(mentions("%moss, hi", targets).map((m) => m.target.id)).toEqual([
+      "main",
+    ]);
+    expect(
+      mentions("问一下％moss看看", targets).map((m) => m.target.id),
+    ).toEqual(["main"]);
+    expect(mentions("ask %moss.", targets).map((m) => m.target.id)).toEqual([
+      "main",
+    ]);
+    expect(targetTrigger("问一下％mo", 6)).toMatchObject({
+      query: "mo",
+      start: 3,
+    });
+    expect(targetTrigger("(%mo", 4)).toMatchObject({ query: "mo" });
+  });
+
+  it("leaves the rest of the text as it is", () => {
+    const code = "%moss fix:\n```py\ndef f():\n    return 1\n```";
+    const r = routeTargets(code, targets, "T");
+    expect(
+      r.kind === "direct" && r.text.split("\n\n").slice(1).join("\n\n"),
+    ).toBe("fix:\n```py\ndef f():\n    return 1\n```");
+    const mid = routeTargets("tell %moss  that", targets, "T");
+    expect(mid.kind === "direct" && mid.text.endsWith("tell  that")).toBe(true);
+  });
 });

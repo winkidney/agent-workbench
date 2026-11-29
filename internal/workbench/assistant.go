@@ -1816,12 +1816,16 @@ func (s *Server) assistantsAPI(w http.ResponseWriter, r *http.Request, rest stri
 			bad(w, err)
 			return
 		}
-		session, _, err := m.AssistantMessageWith(parts[0], text, v.Images, "", v.Options)
+		session, queued, err := m.AssistantMessageWith(parts[0], text, v.Images, "", v.Options)
 		if err != nil {
 			bad(w, err)
 			return
 		}
-		writeJSON(w, session)
+		// The session, and whether the message waits in its queue.
+		writeJSON(w, struct {
+			Session
+			Queued bool `json:"queued,omitempty"`
+		}{session, queued})
 	case len(parts) == 2 && parts[1] == "options" && r.Method == "GET":
 		// What a session it starts now would use (the page's choices start here).
 		a, err := m.assistant(parts[0])

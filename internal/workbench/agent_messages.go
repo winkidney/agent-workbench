@@ -183,13 +183,10 @@ func (m *Manager) AgentAsk(req AgentMessageRequest) (AgentMessageResult, error) 
 	if err != nil {
 		return AgentMessageResult{}, err
 	}
-	if fromOK && target.session == from.ID {
-		return AgentMessageResult{}, errors.New("that is this session")
+	if fromOK && (target.session == from.ID || (target.dir != "" && target.dir == v.FromDir && m.continuousDir(target.dir))) {
+		return AgentMessageResult{}, errors.New("that is this session (or its assistant's conversation)")
 	}
 	v.To, v.ToLabel, v.Status = req.To, target.label, "queued"
-	if v.Kind == "tell" {
-		v.Status = "told"
-	}
 	if err := m.store.saveMessage(v); err != nil {
 		return AgentMessageResult{}, err
 	}
@@ -246,6 +243,9 @@ func (m *Manager) messageTarget(to string) (messageTarget, error) {
 		return messageTarget{}, fmt.Errorf("%q is the start of %d sessions' ids: give more of it", to, len(found))
 	}
 	s := found[0]
+	if s.ParentID != "" {
+		return messageTarget{}, fmt.Errorf("%q is part of another session: send to that one", s.Title)
+	}
 	if s.Archived {
 		return messageTarget{}, fmt.Errorf("%q is archived: ask the user, or send to its assistant", s.Title)
 	}
@@ -300,10 +300,12 @@ func (m *Manager) deliverMessage(v AgentMessage, t messageTarget) (AgentMessageR
 		sid = t.session
 		queued, err = m.enqueue(sid, text, nil, msgTag+v.ID)
 	}
-	if err != nil {
+	if err != nil && sid == "" {
 		m.updateMessage(v.ID, func(x *AgentMessage) { x.Status = "undeliverable" })
 		return AgentMessageResult{}, err
 	}
+	// A session was made and given it, though not confirmed in time: it is
+	// on its way (an error here would have the sender send it again).
 	v, _ = m.updateMessage(v.ID, func(x *AgentMessage) { x.ToSession = sid })
 	res := AgentMessageResult{Message: v, State: "sent"}
 	if queued {
@@ -322,13 +324,48 @@ func (m *Manager) deliverMessage(v AgentMessage, t messageTarget) (AgentMessageR
 
 // handlingMessage is the message the session's current turn handles, if
 // it handles one.
+// A turn handling an answer counts as handling the message answered, so
+// agents answering and asking back in turn reach the depth limit too.
 func (m *Manager) handlingMessage(session string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if r := m.find(session); r != nil && strings.HasPrefix(r.routineRun, msgTag) {
-		return strings.TrimPrefix(r.routineRun, msgTag)
+	if r := m.find(session); r != nil {
+		if id, ok := strings.CutPrefix(r.routineRun, msgTag); ok {
+			return id
+		}
+		if id, ok := strings.CutPrefix(r.routineRun, repTag); ok {
+			return id
+		}
 	}
 	return ""
+}
+
+func (m *Manager) continuousDir(dir string) bool {
+	for _, a := range m.Assistants() {
+		if a.Dir == dir {
+			return a.Sessions == "continuous"
+		}
+	}
+	return false
+}
+
+// endTagged ends what a queue's tag stands for when its message never gets
+// a turn (removed, stopped, its session deleted): a routine run fails, an
+// ask's sender is told, an answer is marked as not delivered.
+func (m *Manager) endTagged(tag, session, reason string) {
+	switch {
+	case strings.HasPrefix(tag, msgTag):
+		id := strings.TrimPrefix(tag, msgTag)
+		if v, err := m.store.message(id); err == nil && v.Kind == "tell" {
+			m.updateMessage(id, func(x *AgentMessage) { x.Status = "undeliverable" })
+			return
+		}
+		m.messageTurnEnded(tag, session, true, reason, "")
+	case strings.HasPrefix(tag, repTag):
+		m.updateMessage(strings.TrimPrefix(tag, repTag), func(x *AgentMessage) { x.ReplyStatus = "undeliverable" })
+	default:
+		m.routineTurnEnded(tag, session, true, reason, "")
+	}
 }
 
 // messageStarted: a turn began with a tagged message (manager.go send).
@@ -338,6 +375,9 @@ func (m *Manager) messageStarted(tag string) {
 		m.updateMessage(strings.TrimPrefix(tag, msgTag), func(v *AgentMessage) {
 			if v.Status == "queued" {
 				v.Status = "working"
+				if v.Kind == "tell" {
+					v.Status = "told"
+				}
 			}
 		})
 	case strings.HasPrefix(tag, repTag):
@@ -388,6 +428,9 @@ func (m *Manager) AgentReply(caller, id, text string) (AgentMessage, error) {
 	}
 	session := v.ToSession
 	if s, ok := m.callerSession(caller); ok {
+		if s.ID == v.From && v.From != "" {
+			return v, errors.New("this session sent that message: reply answers messages sent to you")
+		}
 		session = s.ID
 	}
 	return m.sendAnswer(v.ID, session, text, "answered")
@@ -408,6 +451,10 @@ func (m *Manager) sendAnswer(id, from, answer, status string) (AgentMessage, err
 	// Kept before it is sent: the sender's turn may start (and say it was
 	// delivered) before this returns.
 	if _, err := m.updateMessage(id, func(x *AgentMessage) {
+		if x.Status == "answered" && x.Reply != "" {
+			// A later answer adds to the first.
+			answer = x.Reply + "\n\n" + answer
+		}
 		x.Status, x.Reply, x.ReplyStatus = status, answer, "sending"
 		x.Answered = time.Now().UTC().Format(time.RFC3339Nano)
 		if x.ToSession == "" {
@@ -425,8 +472,13 @@ func (m *Manager) sendAnswer(id, from, answer, status string) (AgentMessage, err
 			_, deliverErr = m.enqueue(dest, text, nil, repTag+v.ID)
 			replyTo = dest
 		case dir != "":
+			// Another topic than the one that asked: with the question.
+			q := []rune(v.Text)
+			if len(q) > 300 {
+				q = append(q[:300], '…')
+			}
 			var s Session
-			s, _, deliverErr = m.AssistantMessage(dir, text, nil, repTag+v.ID)
+			s, _, deliverErr = m.AssistantMessage(dir, text+"\n\n(Workbench: it answers what "+shortID(v.From)+" asked: \""+string(q)+"\")", nil, repTag+v.ID)
 			replyTo = s.ID
 		default:
 			deliverErr = errors.New("its session is gone")
@@ -492,7 +544,9 @@ func (m *Manager) PendingAsks(session string) []AgentMessage {
 // is not done again: its sender is told.
 func (m *Manager) recoverMessages() {
 	since := time.Now().Add(-7 * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
-	list, err := m.store.messagesWhere(`created>? AND (json_extract(data,'$.status') IN ('queued','working') OR json_extract(data,'$.replyStatus') IN ('queued','sending'))`, since)
+	// Only what was left before this start: newer messages are on their way.
+	started := m.started.UTC().Format(time.RFC3339Nano)
+	list, err := m.store.messagesWhere(`created>? AND created<? AND (json_extract(data,'$.status') IN ('queued','working') OR json_extract(data,'$.replyStatus') IN ('queued','sending'))`, since, started)
 	if err != nil {
 		return
 	}
@@ -517,11 +571,14 @@ func (m *Manager) recoverMessages() {
 	}
 }
 
+// shortID is a session's short name: the start of its own id, after the
+// agent's "claude:" or "codex:" (a target agents and "%" accept).
 func shortID(id string) string {
-	if len(id) > 8 {
-		return id[:8]
+	own := id[strings.Index(id, ":")+1:]
+	if len(own) > 8 {
+		return own[:8]
 	}
-	return id
+	return own
 }
 
 // MessageTarget is one an agent can send to (agent-workbench sessions).

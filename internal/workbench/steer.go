@@ -264,6 +264,17 @@ func (m *Manager) SteerQueued(id, qid string) (SteerResult, error) {
 	m.emitQueue(r)
 	m.mu.Unlock()
 	res, err := m.SteerWith(id, item.Text, item.Images)
+	if err == nil && item.Routine != "" {
+		// Put into the running turn: that turn answers it, unless it
+		// answers something else already.
+		m.mu.Lock()
+		if r := m.find(id); r != nil && r.routineRun == "" {
+			r.routineRun = item.Routine
+		} else {
+			go m.endTagged(item.Routine, id, "the user put it into a turn that was answering something else")
+		}
+		m.mu.Unlock()
+	}
 	if err != nil {
 		m.mu.Lock()
 		if r := m.find(id); r != nil {

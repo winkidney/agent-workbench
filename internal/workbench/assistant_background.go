@@ -542,9 +542,6 @@ func (m *Manager) backgroundAgent(a Assistant, prompt string) (backgroundOut, er
 	if cmd.Env == nil {
 		cmd.Env = routineEnv()
 	}
-	// The agent-workbench command works there too (ask --wait); the run has
-	// no session to answer to.
-	cmd.Env = m.engineEnv(cmd.Env, backgroundCaller+a.Dir)
 	errs := &tailBuffer{max: routineOutputMax}
 	stream := &claudeStream{}
 	if codex {

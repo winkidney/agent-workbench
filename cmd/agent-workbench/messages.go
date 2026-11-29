@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,8 +81,12 @@ func messageCommand(action string, args []string) error {
 		}
 		for _, t := range list {
 			id := t.ID
-			if t.Kind == "session" && len(id) > 8 {
-				id = id[:8]
+			if t.Kind == "session" {
+				// Its own part, as a target takes it.
+				id = id[strings.Index(id, ":")+1:]
+				if len(id) > 8 {
+					id = id[:8]
+				}
 			}
 			line := fmt.Sprintf("%-10s %-9s %s", id, t.Kind, t.Name)
 			if t.Detail != "" {
@@ -101,7 +106,7 @@ func messageCommand(action string, args []string) error {
 			return errors.New(`reply MESSAGE-ID "answer"`)
 		}
 		var v workbench.AgentMessage
-		if err := c.call("POST", "messages/"+rest[0]+"/reply", map[string]string{"caller": c.caller, "text": strings.Join(rest[1:], " ")}, &v); err != nil {
+		if err := c.call("POST", "messages/"+url.PathEscape(rest[0])+"/reply", map[string]string{"caller": c.caller, "text": strings.Join(rest[1:], " ")}, &v); err != nil {
 			return err
 		}
 		switch v.ReplyStatus {
@@ -146,7 +151,7 @@ func messageCommand(action string, args []string) error {
 			pause *= 2
 		}
 		var v workbench.AgentMessage
-		if err := c.call("GET", "messages/"+res.Message.ID, nil, &v); err != nil {
+		if err := c.call("GET", "messages/"+url.PathEscape(res.Message.ID), nil, &v); err != nil {
 			if c2, err2 := newLocalClient(dataDir); err2 == nil {
 				c = c2
 			}
@@ -181,6 +186,18 @@ func mailboxCall(dir string, req workbench.MailboxRequest, timeout time.Duration
 		return res, err
 	}
 	answer := filepath.Join(dir, id+".res")
+	// The workbench takes a request within moments; one still there after
+	// a while means it is not running: taken back, so it never runs late.
+	pickup := time.Now().Add(10 * time.Second)
+	for time.Now().Before(pickup) {
+		if _, err := os.Stat(filepath.Join(dir, id+".req")); err != nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if os.Remove(filepath.Join(dir, id+".req")) == nil {
+		return res, errors.New("the workbench is not running (nothing took the request)")
+	}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		if data, err := os.ReadFile(answer); err == nil {
