@@ -840,6 +840,9 @@ func (m *Manager) RunRoutines(ctx context.Context) {
 	m.loadRoutines()
 	m.endOpenChanges()
 	m.ensureShared()
+	// Agents' messages queued before a restart go out again (queues live in
+	// memory), once sessions are known.
+	time.AfterFunc(3*time.Second, m.recoverMessages)
 	// Installed assistants' catalogs: what they could update, daily.
 	go m.updateLoop(ctx.Done())
 	timer := time.NewTimer(0)
@@ -1288,6 +1291,7 @@ func (m *Manager) tidyRoutines(now time.Time) {
 			m.endRun(run, "failed", "no result after a day", false)
 		}
 	}
+	m.store.pruneMessages(now)
 	if err := m.store.pruneRuns(now); err != nil {
 		fmt.Fprintln(os.Stderr, "prune routine runs:", err)
 	}

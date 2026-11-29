@@ -41,6 +41,9 @@ func (m *Manager) engineEnv(env []string, session string) []string {
 		env = withEnv(env, EnvBin, bin)
 	}
 	env = withEnv(env, EnvDataDir, m.store.dir)
+	if box := mailboxDir(m.store.dir); box != "" {
+		env = withEnv(env, EnvMailbox, box)
+	}
 	return withEnv(env, EnvSession, session)
 }
 
@@ -173,8 +176,11 @@ func (m *Manager) AgentSend(caller, dir, text string) (Session, error) {
 	if len(text) > agentMessageMax {
 		return Session{}, fmt.Errorf("the message: at most %d bytes", agentMessageMax)
 	}
-	s, _, err := m.AssistantMessage(dir, m.fromLabel(caller)+text, nil, "")
-	return s, err
+	res, err := m.AgentAsk(AgentMessageRequest{Caller: caller, To: dir, Text: text})
+	if err != nil {
+		return Session{}, err
+	}
+	return Session{ID: res.Message.ToSession}, nil
 }
 
 // fromLabel starts a message one session hands another: who sent it, so
@@ -388,6 +394,44 @@ func (s *Server) localAgentAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, session)
+	case rest == "messages" && r.Method == "POST":
+		var req AgentMessageRequest
+		if err := decode(w, r, &req); err != nil {
+			bad(w, err)
+			return
+		}
+		v, err := m.AgentAsk(req)
+		if err != nil {
+			bad(w, err)
+			return
+		}
+		writeJSON(w, v)
+	case len(parts) == 2 && parts[0] == "messages" && r.Method == "GET":
+		v, err := m.AgentMessageNow(parts[1])
+		if err != nil {
+			bad(w, err)
+			return
+		}
+		writeJSON(w, v)
+	case len(parts) == 3 && parts[0] == "messages" && parts[2] == "reply" && r.Method == "POST":
+		var v struct{ Caller, Text string }
+		if err := decode(w, r, &v); err != nil {
+			bad(w, err)
+			return
+		}
+		msg, err := m.AgentReply(v.Caller, parts[1], v.Text)
+		if err != nil {
+			bad(w, err)
+			return
+		}
+		writeJSON(w, msg)
+	case rest == "targets" && r.Method == "GET":
+		list, err := m.AgentTargets(r.URL.Query().Get("all") == "1")
+		if err != nil {
+			bad(w, err)
+			return
+		}
+		writeJSON(w, list)
 	default:
 		http.NotFound(w, r)
 	}

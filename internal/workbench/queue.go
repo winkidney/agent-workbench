@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -90,7 +91,14 @@ func (m *Manager) turnEnded(r *runtime, failed bool) {
 			reason = "the turn was interrupted"
 		}
 		reply := r.reply
-		go m.routineTurnEnded(run, id, failed || interrupted, reason, reply)
+		if strings.HasPrefix(run, msgTag) || strings.HasPrefix(run, repTag) {
+			go m.messageTurnEnded(run, id, failed || interrupted, reason, reply)
+		} else {
+			go m.routineTurnEnded(run, id, failed || interrupted, reason, reply)
+		}
+		if !failed && !interrupted {
+			r.messageResumed = false
+		}
 	}
 	r.reply = ""
 	if len(r.queue) == 0 {

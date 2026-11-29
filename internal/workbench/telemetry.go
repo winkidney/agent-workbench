@@ -412,6 +412,16 @@ func (m *Manager) Telemetry(id string) Telemetry {
 		t.Suggestion = suggestionOf(r)
 	}
 	m.mu.Unlock()
+	// Asks to other agents it waits for (ADR 0032), with Open on the
+	// session that has it.
+	for _, a := range m.PendingAsks(id) {
+		v, _ := m.AgentMessageNow(a.ID)
+		task := BackgroundTask{ID: a.ID, Source: "workbench", Kind: "ask", Description: "Waiting for " + a.ToLabel, Status: "running", Started: a.Created, Session: a.ToSession, NoStop: true}
+		if v.Held {
+			task.Progress = "its queue is paused: it waits for the user"
+		}
+		t.Background = append(t.Background, task)
+	}
 	return t
 }
 func (m *Manager) telemetry(id string) Telemetry {

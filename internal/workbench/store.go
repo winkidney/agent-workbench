@@ -98,6 +98,8 @@ func OpenStore(dir string) (*Store, error) {
  CREATE TABLE IF NOT EXISTS routine_runs(id TEXT PRIMARY KEY,routine TEXT NOT NULL,started TEXT NOT NULL,data TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS routine_runs_routine ON routine_runs(routine,started);
 CREATE TABLE IF NOT EXISTS assistant_changes(id TEXT PRIMARY KEY,started TEXT NOT NULL,data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_messages(id TEXT PRIMARY KEY,created TEXT NOT NULL,sender TEXT NOT NULL DEFAULT '',data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS agent_messages_sender ON agent_messages(sender,created);
  UPDATE sessions SET status='sleeping' WHERE status NOT IN ('stopped','sleeping');`)
 	if err == nil {
 		err = migrateRetention(db)

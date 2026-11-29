@@ -7221,3 +7221,55 @@ span.heartbeat.compact {
 .language-row h3 {
   margin: 0;
 }
+
+/* "%name" targets above the composer (composer/targets.ts). */
+.target-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.target-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 2px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.target-chip button {
+  border: 0;
+  background: none;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  padding: 0 4px;
+}
+.target-chip button:focus-visible {
+  outline: 2px solid var(--ring);
+  border-radius: var(--radius-sm);
+}
+.user-agent-open {
+  border: 0;
+  background: none;
+  color: var(--primary);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: inherit;
+}
+.user-agent-open:focus-visible,
+.target-open:focus-visible {
+  outline: 2px solid var(--ring);
+  border-radius: var(--radius-sm);
+}
+.target-open {
+  border: 0;
+  background: none;
+  color: var(--primary);
+  cursor: pointer;
+  font-size: inherit;
+  padding: 0 2px;
+}

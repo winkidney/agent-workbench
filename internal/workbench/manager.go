@@ -103,7 +103,10 @@ type runtime struct {
 	// The routine run whose message started the running turn (routine.go),
 	// and the turn's last reply so far, which becomes the run's report.
 	routineRun string
-	reply      string
+	// Its queue was resumed once by itself for an agent's message after
+	// the engine exited (agent_messages.go).
+	messageResumed bool
+	reply          string
 }
 type Manager struct {
 	// Terminal tabs (terminal.go), made on first use.
@@ -115,6 +118,8 @@ type Manager struct {
 	resetMu  sync.Mutex
 	metaMu   sync.Mutex
 	metadata map[string]metadata
+	// Agents' messages are read, changed and written under it.
+	msgMu    sync.Mutex
 	mu       sync.Mutex
 	store    *Store
 	sessions map[string]*runtime
@@ -482,6 +487,9 @@ func (m *Manager) send(id, text string, images []string, routine string) error {
 			userActed(r)
 			m.beginTurn(r)
 			r.routineRun = routine
+			if strings.HasPrefix(routine, msgTag) || strings.HasPrefix(routine, repTag) {
+				go m.messageStarted(routine)
+			}
 			m.emit(r.session.ID, "user", userShown(text, pics, nil))
 			var v any
 			if r.session.Agent == "codex" {
@@ -1320,7 +1328,18 @@ func (m *Manager) exited(id string, generation int, err error) {
 	m.sideExited(r)
 	if run := r.routineRun; run != "" {
 		r.routineRun = ""
-		go m.routineTurnEnded(run, r.session.ID, true, "the agent stopped before the turn ended", "")
+		if strings.HasPrefix(run, msgTag) || strings.HasPrefix(run, repTag) {
+			go m.messageTurnEnded(run, r.session.ID, true, "its agent stopped before the turn ended", "")
+		} else {
+			go m.routineTurnEnded(run, r.session.ID, true, "the agent stopped before the turn ended", "")
+		}
+	}
+	// An agent's message first in a queue the engine's exit paused goes
+	// on once by itself (the user did not stop it); again only by the user.
+	if len(r.queue) > 0 && r.queuePaused && !r.messageResumed && (strings.HasPrefix(r.queue[0].Routine, msgTag) || strings.HasPrefix(r.queue[0].Routine, repTag)) {
+		r.messageResumed = true
+		id := r.session.ID
+		time.AfterFunc(2*time.Second, func() { m.ResumeQueue(id) })
 	}
 	r.proc = nil
 	r.ready = false

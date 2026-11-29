@@ -30,7 +30,7 @@ The shared rules (`../AGENTS.md`: asking as a wizard, approval) apply; in additi
 
 Agent Workbench pushes commits to `origin` by itself (every two minutes), but it does not commit what a conversation left uncommitted, and it never pulls. The routine "Repository sync" runs `uv run tools/repo_sync.py` every evening; it wakes you only when something is uncommitted or out of step with the remote. For its lines:
 
-- `uncommitted <assistant> …`: send that assistant `"$AGENT_WORKBENCH_BIN" assistant send <folder> "Repository sync: commit the uncommitted changes in your folder (only your own files; English Conventional Commits). Agent Workbench pushes them. Reply with what you committed."` Do not commit another assistant's files yourself.
+- `uncommitted <assistant> …`: ask that assistant `"$AGENT_WORKBENCH_BIN" ask <folder> "Repository sync: commit the uncommitted changes in your folder (only your own files; English Conventional Commits). Agent Workbench pushes them. Reply with what you committed."` Do not commit another assistant's files yourself.
 - `uncommitted main …` or `uncommitted shared …`: these are yours (`shared/wiki/`, your folder): commit them. `uncommitted . …` (top-level files, `.agents/`, other `shared/` files): tell the user which files, do not commit them.
 - `behind`, or `ahead` that is still there (the automatic push failed): `git pull --rebase`, then `git push`. On a conflict, stop (`git rebase --abort`) and tell the user. No remote: the script prints neither line; ignore it.
 - `fetch-failed`: tell the user in one line.

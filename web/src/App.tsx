@@ -14,6 +14,7 @@ import {
   type Widths,
 } from "./layout/widths";
 import { Composer, type Attached } from "./composer/Composer";
+import { sessionToken, type Target } from "./composer/targets";
 
 // What became of a message sent to steer (see Manager.Steer).
 type SteerResult = {
@@ -28,6 +29,7 @@ import { FolderDialog, type FolderTarget } from "./sidebar/FolderDialog";
 import {
   displayTitle,
   listedByDefault,
+  namespaceOf,
   waitingCard,
   type Session,
 } from "./sidebar/tree";
@@ -751,6 +753,67 @@ export default function App() {
   };
   const scheduleFor = (s: Session) => setRoutineDraft(newDraft(s.id, s.cwd));
   const assistantList = useAssistants(paired);
+  // Where "%name" in the composer sends (composer/targets.ts): assistants,
+  // then the sessions the sidebar lists, the most recent first.
+  const messageTargets = useMemo<Target[]>(
+    () => [
+      ...assistantList.assistants
+        .filter((a) => a.enabled !== false && !a.error)
+        .map((a) => ({
+          token: a.dir,
+          kind: "assistant" as const,
+          name: a.name,
+          id: a.dir,
+          detail:
+            a.sessions === "continuous"
+              ? "Assistant · one ongoing conversation"
+              : "Assistant · a new session each time",
+          aliases: [
+            ...(a.dir === "main" ? ["moss"] : []),
+            ...(/^[\w-]+$/.test(a.name) ? [a.name.toLowerCase()] : []),
+          ],
+        })),
+      ...listedByDefault(sessions, sidebarPrefs.prefs)
+        .filter((s) => !s.parentId && !s.readOnly)
+        .sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? ""))
+        .map((s) => ({
+          token: sessionToken(s.id),
+          kind: "session" as const,
+          name: displayTitle(s, sidebarPrefs.prefs),
+          id: s.id,
+          detail: namespaceOf(s).split("/").filter(Boolean).pop(),
+          status: s.status,
+        })),
+    ],
+    [assistantList, sessions, sidebarPrefs.prefs],
+  );
+  // "%name …": the message goes there, not into this session.
+  const sendDirect = async (to: Target[], text: string) => {
+    let open: string | undefined;
+    let queued = false;
+    for (const t of to) {
+      if (t.kind === "assistant") {
+        const s = await api<{ id: string; queued?: boolean }>(
+          `assistants/${encodeURIComponent(t.id)}/message`,
+          "POST",
+          { text },
+        );
+        open ??= s.id;
+      } else {
+        const v = await api<{ queued?: boolean }>(
+          `sessions/${encodeURIComponent(t.id)}/send`,
+          "POST",
+          { text, queue: true },
+        );
+        queued ||= !!v?.queued;
+        open ??= t.id;
+      }
+    }
+    return {
+      text: `${queued ? "Queued for" : "Sent to"} ${to.map((t) => t.name).join(", ")}`,
+      open: open ? () => selectSession(open!) : undefined,
+    };
+  };
   // Assistants used before they are set up (lib/assistants.ts).
   const [settingUp, setSettingUp] = useState(false);
   // One assistant's settings, and the open conversation's assistant card.
@@ -1972,6 +2035,9 @@ export default function App() {
                 goal={goal}
                 inputRef={composerRef}
                 onSend={sendMessage}
+                targets={messageTargets.filter((t) => t.id !== current.id)}
+                fromTitle={sessionTitle(current.id)}
+                onDirect={sendDirect}
                 onCommand={runCommand}
                 onAction={(action) => {
                   if (action === "new") openNewSession(current.cwd);

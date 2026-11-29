@@ -47,7 +47,7 @@ export type Item = {
   name: string;
   hint?: string;
   description?: string;
-  badge: "skill" | "command" | "workbench";
+  badge: "skill" | "command" | "workbench" | "assistant" | "session";
 };
 
 function rank(query: string, name: string, aliases: string[] = []) {

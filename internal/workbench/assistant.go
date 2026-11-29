@@ -1484,6 +1484,8 @@ func (m *Manager) AssistantMessageWith(dir, text string, images []string, routin
 	named := text
 	if label := routineLabelOf(text); label != "" {
 		named = label
+	} else if label := messageTitleOf(text); label != "" {
+		named = label
 	}
 	options := m.assistantOptions(a)
 	if chosen != nil {

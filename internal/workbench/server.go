@@ -345,6 +345,21 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/")
 	m := s.Manager
 	switch {
+	case strings.HasPrefix(path, "messages/") && r.Method == "GET":
+		// An agent's message, for the page's links (ADR 0032).
+		v, err := m.AgentMessageNow(strings.TrimPrefix(path, "messages/"))
+		if err != nil {
+			http.Error(w, err.Error(), 404)
+			return
+		}
+		writeJSON(w, v)
+	case strings.HasPrefix(path, "sessions/") && strings.HasSuffix(path, "/asks") && r.Method == "GET":
+		// What a session asked other agents and waits for.
+		list := m.PendingAsks(strings.TrimSuffix(strings.TrimPrefix(path, "sessions/"), "/asks"))
+		if list == nil {
+			list = []AgentMessage{}
+		}
+		writeJSON(w, list)
 	case path == "agents/setup":
 		// Which program runs each agent and where it keeps its data.
 		switch r.Method {
@@ -1517,6 +1532,7 @@ func Run(ctx context.Context, m *Manager, assets fs.FS, addr, code string) error
 	if err := handler.writeAgentToken(); err != nil {
 		return err
 	}
+	go handler.serveMailbox(ctx)
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err

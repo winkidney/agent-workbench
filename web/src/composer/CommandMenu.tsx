@@ -15,7 +15,7 @@ export function CommandMenu({
   onPick,
   onHover,
 }: {
-  kind: "/" | "$";
+  kind: "/" | "$" | "%";
   items: Item[];
   active: number;
   loading: boolean;
@@ -45,7 +45,9 @@ export function CommandMenu({
       ref={list}
       className="command-menu"
       role="listbox"
-      aria-label={kind === "/" ? "Commands" : "Skills"}
+      aria-label={
+        kind === "/" ? "Commands" : kind === "$" ? "Skills" : "Send to"
+      }
       // The tooltip is placed for where the row was.
       onScroll={() => setTip(null)}
       onMouseLeave={() => setTip(null)}
@@ -56,7 +58,9 @@ export function CommandMenu({
             ? "Loading…"
             : kind === "/"
               ? "No matching command"
-              : "No matching skill"}
+              : kind === "$"
+                ? "No matching skill"
+                : "No matching assistant or session"}
         </div>
       )}
       {items.map((it, i) => (

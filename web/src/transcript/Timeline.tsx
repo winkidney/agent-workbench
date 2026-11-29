@@ -9,6 +9,7 @@ import {
 import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   AlarmClock,
+  MessagesSquare,
   ArrowDown,
   ArrowUpRight,
   ChevronRight,
@@ -16,6 +17,9 @@ import {
 } from "lucide-react";
 import { splitFiles } from "./files";
 import { routineLabel } from "../routines/when";
+import { agentLabel, type AgentLabel } from "./agentMessage";
+import { api } from "../lib/api";
+import { openSessionLater } from "../lib/assistants";
 import { PixelChase } from "../components/pixel";
 import {
   formatDuration,
@@ -414,9 +418,17 @@ function UserRow({ block, open, onToggle }: RowProps) {
   // Files added to it are lines that say where they are: shown as the files.
   // A routine's message is labeled with its name, not its first line.
   const routine = useMemo(() => routineLabel(block.text ?? ""), [block.text]);
-  const { text: said, files } = useMemo(
-    () => splitFiles(routine ? routine.rest : (block.text ?? "")),
+  // Another agent's message: who sent it, and a link to its session.
+  const agent = useMemo(
+    () => (routine ? null : agentLabel(block.text ?? "")),
     [routine, block.text],
+  );
+  const { text: said, files } = useMemo(
+    () =>
+      splitFiles(
+        routine ? routine.rest : agent ? agent.rest : (block.text ?? ""),
+      ),
+    [routine, agent, block.text],
   );
   const lines = said.split("\n");
   const long = lines.length > 12;
@@ -432,6 +444,7 @@ function UserRow({ block, open, onToggle }: RowProps) {
             {routine.kind} · {routine.name}
           </span>
         )}
+        {agent && <AgentHead label={agent} />}
         {replies ? (
           <div className="user-replies">
             {replies.map((r, i) => (
@@ -833,5 +846,31 @@ export function Timeline({
         )}
       </div>
     </DiagramCacheContext.Provider>
+  );
+}
+
+// Who sent another agent's message, and its session (GET /api/messages).
+function AgentHead({ label }: { label: AgentLabel }) {
+  const open = () =>
+    api<{ from?: string; toSession?: string }>(`messages/${label.message}`)
+      .then((v) => {
+        const id = label.kind === "from" ? v.from : v.toSession;
+        if (id) openSessionLater(id);
+      })
+      .catch(() => {});
+  return (
+    <span className="user-routine user-agent">
+      <MessagesSquare size={12} aria-hidden />
+      {label.kind === "from"
+        ? `From ${label.who}${label.expects ? " · waits for the answer" : ""}`
+        : `Answer from ${label.who}`}
+      <button
+        type="button"
+        className="user-agent-open"
+        onClick={() => void open()}
+      >
+        Open
+      </button>
+    </span>
   );
 }

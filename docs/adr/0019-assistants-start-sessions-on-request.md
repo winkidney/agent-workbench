@@ -16,5 +16,5 @@ In a conversation with Moss or another assistant, the user sometimes wants a pie
 ## Consequences
 
 - The new session is a root session in its project, not a subagent and not one of the assistant's sessions: the sidebar lists it under Projects. Subagents, an assistant's own sessions, topics, `assistant send` and routines work as before.
-- No commands to send to, watch or read another session: reading a reply would mean parsing each agent's records, and the user asked only for a session to continue.
+- No commands to send to, watch or read another session: reading a reply would mean parsing each agent's records, and the user asked only for a session to continue. (Superseded by ADR 0032: agents now ask and answer each other; the answer is the turn's last reply, which needs no parsing.)
 - An agent tricked by outside content could start a session with a message, as it could message an assistant; it still runs only with the user's own settings and approvals.

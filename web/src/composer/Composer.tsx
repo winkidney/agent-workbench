@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { ArrowUp, ListPlus, Square } from "lucide-react";
 import { Button } from "../components/ui/button";
 import {
@@ -8,6 +9,14 @@ import {
   useAgentControls,
 } from "../AgentControls";
 import { CommandMenu } from "./CommandMenu";
+import {
+  completeTarget,
+  mentions,
+  routeTargets,
+  targetItems,
+  targetTrigger,
+  type Target,
+} from "./targets";
 import { newlineKey } from "../lib/newline";
 import {
   complete,
@@ -81,6 +90,9 @@ export function Composer({
   onBackground,
   onView,
   starters,
+  targets,
+  fromTitle,
+  onDirect,
 }: {
   session: ComposerSession;
   running: boolean;
@@ -105,6 +117,14 @@ export function Composer({
   onView?: (items: ViewItem[], index: number) => void;
   // Ways to start, shown while nothing is written (the personal assistant).
   starters?: Starter[];
+  // Where "%name" sends a message (ADR 0032), this session's title for the
+  // receiver, and sending it there.
+  targets?: Target[];
+  fromTitle?: string;
+  onDirect?: (
+    targets: Target[],
+    text: string,
+  ) => Promise<{ text: string; open?: () => void }>;
 }) {
   const ctl = useAgentControls({ session });
   const [prompt, setPromptState] = useState(() => drafts.get(session.id) ?? "");
@@ -139,19 +159,50 @@ export function Composer({
       live = false;
     };
   }, [t?.kind, catalog, session.id]);
-  const shown: Item[] = t && catalog ? menuItems(catalog, t) : [];
-  const open = !!t && !dismissed && !session.readOnly;
-  useEffect(() => setActive(0), [t?.kind, t?.query]);
+  // "%": another session or an assistant (targets.ts).
+  const tt = !t && targets?.length ? targetTrigger(prompt, caret) : null;
+  const shown: Item[] = t
+    ? catalog
+      ? menuItems(catalog, t)
+      : []
+    : tt
+      ? targetItems(tt.query, targets!).map((x) => ({
+          name: x.token,
+          hint: x.name,
+          description: [x.detail, x.status].filter(Boolean).join(" · "),
+          badge: x.kind,
+        }))
+      : [];
+  const open = (!!t || !!tt) && !dismissed && !session.readOnly;
+  const query = t?.query ?? tt?.query;
+  useEffect(() => setActive(0), [t?.kind, tt?.delegate, query]);
+  const named = targets?.length ? mentions(prompt, targets) : [];
+  const [targetError, setTargetError] = useState("");
+  // What a "%name" message did: "Sent to Moss", with Open.
+  const [sentNote, setSentNote] = useState<{
+    text: string;
+    open?: () => void;
+  } | null>(null);
+  useEffect(() => {
+    if (!sentNote) return;
+    const t = setTimeout(() => setSentNote(null), 8000);
+    return () => clearTimeout(t);
+  }, [sentNote]);
+  useEffect(() => setTargetError(""), [prompt]);
   const syncCaret = (el: HTMLTextAreaElement) => setCaret(el.selectionStart);
   const pick = (item: Item) => {
-    if (!t) return;
-    const next = complete(prompt, t, item.name);
-    setPrompt(next.text);
-    setCaret(next.caret);
-    requestAnimationFrame(() => {
-      ref.current?.focus();
-      ref.current?.setSelectionRange(next.caret, next.caret);
+    if (!t && !tt) return;
+    const next = t
+      ? complete(prompt, t, item.name)
+      : completeTarget(prompt, tt!, item.name);
+    // Rendered at once, the caret placed before the next key arrives
+    // (typing right after Enter would land before the inserted name).
+    flushSync(() => {
+      setPrompt(next.text);
+      setCaret(next.caret);
     });
+    ref.current?.focus();
+    ref.current?.setSelectionRange(next.caret, next.caret);
   };
   const startWith = (text: string) => {
     setPrompt(text);
@@ -202,6 +253,21 @@ export function Composer({
     const text = prompt;
     if (!sendable || disabled || readOnly) return;
     let r: Route = { kind: "send" };
+    // "%name": the message goes there instead; "%%name": here, asking it.
+    const to = targets?.length
+      ? routeTargets(text, targets, fromTitle ?? session.id)
+      : ({ kind: "none" } as const);
+    if (to.kind === "error") return setTargetError(to.message);
+    if (to.kind === "direct") {
+      if (!onDirect) return;
+      setPrompt("");
+      return onDirect(to.targets, to.text)
+        .then(setSentNote)
+        .catch((e) => {
+          setPrompt(text);
+          setTargetError(e instanceof Error ? e.message : String(e));
+        });
+    }
     const trimmed = text.trim();
     if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
       const cat = await catalogFor(session.id).catch(() => null);
@@ -233,12 +299,16 @@ export function Composer({
     // them.
     const sent = images.ready;
     images.set([]);
-    onSend(text, !running ? "send" : queue ? "queue" : "steer", {
-      images: sent
-        .filter((a) => a.kind === "image")
-        .map((a) => ({ id: a.id!, url: a.url! })),
-      files: sent.filter((a) => a.kind === "file").map((a) => a.id!),
-    }).catch(() => {
+    onSend(
+      to.kind === "delegate" ? to.text : text,
+      !running ? "send" : queue ? "queue" : "steer",
+      {
+        images: sent
+          .filter((a) => a.kind === "image")
+          .map((a) => ({ id: a.id!, url: a.url! })),
+        files: sent.filter((a) => a.kind === "file").map((a) => a.id!),
+      },
+    ).catch(() => {
       setPrompt(text);
       images.set(sent);
     });
@@ -248,15 +318,66 @@ export function Composer({
       {starters && !prompt && !running && !readOnly && (
         <QuickStart starters={starters} onPick={startWith} />
       )}
-      {open && t && (
+      {open && (t || tt) && (
         <CommandMenu
-          kind={t.kind}
+          kind={t ? t.kind : "%"}
           items={shown}
           active={active}
-          loading={!catalog}
+          loading={!!t && !catalog}
           onPick={pick}
           onHover={setActive}
         />
+      )}
+      {sentNote && !named.length && !targetError && (
+        <div className="target-bar" role="status">
+          <span>{sentNote.text}.</span>
+          {sentNote.open && (
+            <button
+              type="button"
+              className="target-open"
+              onClick={() => {
+                sentNote.open?.();
+                setSentNote(null);
+              }}
+            >
+              Open
+            </button>
+          )}
+        </div>
+      )}
+      {(named.length > 0 || targetError) && !readOnly && (
+        <div className="target-bar" role="status">
+          {targetError ? (
+            <span className="error-text">{targetError}</span>
+          ) : (
+            <>
+              <span className="subtle">
+                {named[0].delegate
+                  ? "Ask through this session:"
+                  : "Send there, not here:"}
+              </span>
+              {named.map((m) => (
+                <span key={m.start} className="target-chip">
+                  {m.target.name}
+                  <button
+                    type="button"
+                    aria-label={`Remove ${m.target.name}`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() =>
+                      setPrompt(
+                        (
+                          prompt.slice(0, m.start) + prompt.slice(m.end)
+                        ).replace(/^ /, ""),
+                      )
+                    }
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </>
+          )}
+        </div>
       )}
       {replace && goal && (
         <div
@@ -357,7 +478,7 @@ export function Composer({
               }
               if ((e.key === "Enter" || e.key === "Tab") && shown[active]) {
                 // Pick, unless the token already names the item exactly.
-                const exact = t?.query === shown[active].name;
+                const exact = query === shown[active].name;
                 if (!(exact && e.key === "Enter")) {
                   e.preventDefault();
                   pick(shown[active]);

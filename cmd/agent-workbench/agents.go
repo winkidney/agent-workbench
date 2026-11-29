@@ -55,7 +55,9 @@ type localClient struct {
 
 func newLocalClient(dataDir string) (*localClient, error) {
 	info, err := workbench.ReadServerInfo(dataDir)
-	if err != nil || !workbench.ProcessAlive(info.PID) {
+	// A sandbox (Codex's) may hide other processes: with the mailbox, the
+	// request itself finds out whether the workbench answers.
+	if err != nil || (!workbench.ProcessAlive(info.PID) && os.Getenv(workbench.EnvMailbox) == "") {
 		return nil, fmt.Errorf("the workbench is not running (data directory %s)", dataDir)
 	}
 	token, err := os.ReadFile(filepath.Join(dataDir, "agent-token"))
@@ -87,13 +89,32 @@ func (c *localClient) call(method, path string, body, out any) error {
 	}
 	req.Header.Set("X-Workbench-Agent", c.token)
 	req.Header.Set("Content-Type", "application/json")
-	res, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+	// A new or sleeping receiver may take a while to start.
+	res, err := (&http.Client{Timeout: 120 * time.Second}).Do(req)
+	var data []byte
+	status := 0
 	if err != nil {
-		return err
+		// A sandbox without network (Codex's) still has the mailbox.
+		var op *net.OpError
+		box := os.Getenv(workbench.EnvMailbox)
+		if !errors.As(err, &op) || op.Op != "dial" || box == "" {
+			return err
+		}
+		var raw json.RawMessage
+		if body != nil {
+			raw, _ = json.Marshal(body)
+		}
+		r, merr := mailboxCall(box, workbench.MailboxRequest{Method: method, Path: path, Token: c.token, Body: raw}, 120*time.Second)
+		if merr != nil {
+			return fmt.Errorf("%v; and through the mailbox: %v", err, merr)
+		}
+		data, status = []byte(r.Body), r.Status
+	} else {
+		defer res.Body.Close()
+		data, _ = io.ReadAll(io.LimitReader(res.Body, 4<<20))
+		status = res.StatusCode
 	}
-	defer res.Body.Close()
-	data, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
-	if res.StatusCode >= 300 {
+	if status >= 300 {
 		return errors.New(strings.TrimSpace(string(data)))
 	}
 	if out != nil {

@@ -1,0 +1,193 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/winkidney/agent-workbench/internal/workbench"
+)
+
+// Agents asking and telling each other (ADR 0032).
+
+const messageUsage = `usage:
+  agent-workbench ask TARGET TEXT [--wait 10m]
+  agent-workbench tell TARGET TEXT
+  agent-workbench reply MESSAGE-ID TEXT
+  agent-workbench sessions [--all]
+
+TARGET is an assistant's folder (main or moss for Moss), a session id, or
+the start of one (six characters at least): agent-workbench sessions lists
+them. ask sends a message whose answer comes back to this session as a new
+message (the receiver's last reply in the turn that handles it, or what it
+sends with reply); --wait instead waits here for it, for a background run.
+tell sends one that needs no answer.
+`
+
+func messageCommand(action string, args []string) error {
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
+		fmt.Print(messageUsage)
+		return nil
+	}
+	flags := flag.NewFlagSet(action, flag.ContinueOnError)
+	flags.Usage = func() { fmt.Fprint(os.Stderr, messageUsage) }
+	dataDir := os.Getenv(workbench.EnvDataDir)
+	if dataDir == "" {
+		dataDir = defaultDataDir()
+	}
+	flags.StringVar(&dataDir, "data-dir", dataDir, "the workbench's data directory")
+	var wait time.Duration
+	var all bool
+	if action == "ask" {
+		flags.DurationVar(&wait, "wait", 0, "wait here for the answer, at most this long")
+	}
+	if action == "sessions" {
+		flags.BoolVar(&all, "all", false, "every session, not only the latest 30")
+	}
+	var rest []string
+	for {
+		if err := flags.Parse(args); err != nil {
+			return err
+		}
+		args = flags.Args()
+		if len(args) == 0 {
+			break
+		}
+		rest = append(rest, args[0])
+		args = args[1:]
+	}
+	if wait > 30*time.Minute {
+		return errors.New("--wait: at most 30m")
+	}
+	c, err := newLocalClient(dataDir)
+	if err != nil {
+		return err
+	}
+	switch action {
+	case "sessions":
+		var list []workbench.MessageTarget
+		path := "targets"
+		if all {
+			path += "?all=1"
+		}
+		if err := c.call("GET", path, nil, &list); err != nil {
+			return err
+		}
+		for _, t := range list {
+			id := t.ID
+			if t.Kind == "session" && len(id) > 8 {
+				id = id[:8]
+			}
+			line := fmt.Sprintf("%-10s %-9s %s", id, t.Kind, t.Name)
+			if t.Detail != "" {
+				line += " · " + t.Detail
+			}
+			if t.Agent != "" {
+				line += " · " + t.Agent
+			}
+			if t.Status != "" {
+				line += " · " + t.Status
+			}
+			fmt.Println(line)
+		}
+		return nil
+	case "reply":
+		if len(rest) < 2 {
+			return errors.New(`reply MESSAGE-ID "answer"`)
+		}
+		var v workbench.AgentMessage
+		if err := c.call("POST", "messages/"+rest[0]+"/reply", map[string]string{"caller": c.caller, "text": strings.Join(rest[1:], " ")}, &v); err != nil {
+			return err
+		}
+		switch v.ReplyStatus {
+		case "undeliverable":
+			fmt.Printf("Answered %s, but its sender's session is gone: the answer is kept with the message.\n", v.ID)
+		default:
+			fmt.Printf("Answered %s: sent back to %s.\n", v.ID, v.FromLabel)
+		}
+		return nil
+	}
+	if len(rest) < 2 {
+		return fmt.Errorf(`%s TARGET "message"`, action)
+	}
+	var res workbench.AgentMessageResult
+	req := workbench.AgentMessageRequest{Caller: c.caller, To: rest[0], Text: strings.Join(rest[1:], " "), Ask: action == "ask"}
+	if err := c.call("POST", "messages", req, &res); err != nil {
+		return err
+	}
+	where := res.Message.ToLabel
+	switch res.State {
+	case "queued":
+		fmt.Printf("Queued for %s (message %s; %d ahead of it).\n", where, res.Message.ID, res.Ahead)
+	case "held":
+		fmt.Printf("Queued for %s (message %s), but its queue is paused: it waits for the user to resume it.\n", where, res.Message.ID)
+	default:
+		fmt.Printf("Sent to %s (message %s).\n", where, res.Message.ID)
+	}
+	if action == "tell" {
+		return nil
+	}
+	if wait == 0 {
+		fmt.Println("Its answer comes back to this session as a new message.")
+		return nil
+	}
+	// Waiting here: asked often at first, then every few seconds; a restart
+	// of the workbench in between is waited out.
+	deadline := time.Now().Add(wait)
+	pause := 500 * time.Millisecond
+	for time.Now().Before(deadline) {
+		time.Sleep(pause)
+		if pause < 5*time.Second {
+			pause *= 2
+		}
+		var v workbench.AgentMessage
+		if err := c.call("GET", "messages/"+res.Message.ID, nil, &v); err != nil {
+			if c2, err2 := newLocalClient(dataDir); err2 == nil {
+				c = c2
+			}
+			continue
+		}
+		if v.Status == "answered" || v.Status == "failed" {
+			fmt.Printf("\n%s answered:\n\n%s\n", where, v.Reply)
+			if v.Status == "failed" {
+				return errors.New("no answer")
+			}
+			return nil
+		}
+	}
+	return fmt.Errorf("no answer from %s within %s (message %s; it may still come back to this session)", where, wait, res.Message.ID)
+}
+
+// mailboxCall leaves a request in the workbench's mailbox and waits for
+// its answer (local_mailbox.go).
+func mailboxCall(dir string, req workbench.MailboxRequest, timeout time.Duration) (workbench.MailboxResponse, error) {
+	var res workbench.MailboxResponse
+	b, err := json.Marshal(req)
+	if err != nil {
+		return res, err
+	}
+	id := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	tmp := filepath.Join(dir, id+".tmp")
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return res, err
+	}
+	if err := os.Rename(tmp, filepath.Join(dir, id+".req")); err != nil {
+		os.Remove(tmp)
+		return res, err
+	}
+	answer := filepath.Join(dir, id+".res")
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if data, err := os.ReadFile(answer); err == nil {
+			os.Remove(answer)
+			return res, json.Unmarshal(data, &res)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return res, errors.New("the workbench did not answer")
+}
