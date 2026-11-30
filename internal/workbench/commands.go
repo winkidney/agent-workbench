@@ -231,9 +231,12 @@ func (m *Manager) RunCommand(id, name, args string) (CommandResult, error) {
 	}
 	switch cmd.Name {
 	case "plan", "default":
-		if err := setOption(func(o *Options) { o.Mode = cmd.Name }); err != nil {
+		o := m.options(id)
+		o.Mode = cmd.Name
+		if err := m.setOptions(id, o, args == ""); err != nil {
 			return res, err
 		}
+		res.Options = &o
 		if args != "" {
 			res.Sent = true
 			return res, m.Send(id, args)
@@ -484,10 +487,11 @@ func (m *Manager) codexGoal(id, thread, args string) error {
 			}
 			m.notice(id, "Goal paused · /goal resume to continue")
 		case "resume":
+			mode := m.codexSyncNow(id, thread)
 			if err := set(map[string]any{"status": "active"}); err != nil {
 				return err
 			}
-			m.notice(id, "Goal resumed.")
+			m.notice(id, "Goal resumed."+planHold(mode))
 		}
 		return nil
 	}
@@ -506,11 +510,37 @@ func (m *Manager) codexGoal(id, thread, args string) error {
 			return err
 		}
 	}
+	// In the mode chosen on the page: Codex starts a goal at once unless its
+	// thread is in Plan mode.
+	mode := m.codexSyncNow(id, thread)
 	if err := set(map[string]any{"objective": args, "status": "active"}); err != nil {
 		return err
 	}
-	m.notice(id, "Goal set: "+args)
+	m.notice(id, "Goal set: "+args+planHold(mode))
 	return nil
+}
+
+// codexSyncNow gives the thread the chosen settings before a goal is set,
+// in turn with any sync under way, and returns its mode.
+func (m *Manager) codexSyncNow(id, thread string) string {
+	m.mu.Lock()
+	r := m.find(id)
+	m.mu.Unlock()
+	if r == nil {
+		return ""
+	}
+	r.syncMu.Lock()
+	defer r.syncMu.Unlock()
+	mode, _ := m.codexSyncSettings(id, thread)
+	return mode
+}
+
+// planHold notes that Codex holds an active goal while in Plan mode.
+func planHold(mode string) string {
+	if mode != "plan" {
+		return ""
+	}
+	return "\nCodex does not pursue a goal in Plan mode; switch to Default to start it."
 }
 
 func mcpSummary(v map[string]any) string {

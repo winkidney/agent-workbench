@@ -286,3 +286,184 @@ func TestGoalFormatting(t *testing.T) {
 		}
 	}
 }
+
+// The mode chosen on the page reaches the Codex thread at once: Codex runs a
+// goal in the thread's own mode and holds it in Plan mode. Leaving Plan mode
+// starts a goal that waited; a task sent with "/default" does not need it.
+func TestCodexModeChangesReachTheThread(t *testing.T) {
+	m, p, r, _ := codexReady(t)
+	id := r.session.ID
+	respond := responder(t, m, p, r)
+	respond("thread/settings/update", map[string]any{})
+	respond("thread/goal/set", map[string]any{"goal": threadGoal("ship it", "active")})
+	// The engine read the thread's goal when it started: none yet.
+	m.receive(id, r.generation, map[string]any{"id": "goal", "result": map[string]any{}})
+	count := func(method string) int {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		n := 0
+		for _, in := range p.in {
+			if in["method"] == method {
+				n++
+			}
+		}
+		return n
+	}
+	// Codex reports the thread's settings after each change.
+	inMode := func(mode string) {
+		m.receive(id, r.generation, map[string]any{"method": "thread/settings/updated", "params": map[string]any{"threadId": "th", "threadSettings": map[string]any{"collaborationMode": map[string]any{"mode": mode}}}})
+	}
+
+	if err := m.SetOptions(id, Options{Mode: "plan"}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "plan sent", func() bool { return count("thread/settings/update") == 1 })
+	update := obj(sentMethod(p, "thread/settings/update")["params"])
+	if update["threadId"] != "th" || obj(update["collaborationMode"])["mode"] != "plan" {
+		t.Fatalf("settings: %v", update)
+	}
+	inMode("plan")
+
+	// A goal set in Plan mode: the settings go first, and the page says why
+	// nothing starts.
+	if err := runCmd(m, id, "goal", "ship it"); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	order := []string{}
+	for _, in := range p.in {
+		if m := str(in["method"]); m == "thread/settings/update" || m == "thread/goal/set" {
+			order = append(order, m)
+		}
+	}
+	p.mu.Unlock()
+	if strings.Join(order[len(order)-2:], " ") != "thread/settings/update thread/goal/set" {
+		t.Fatalf("order: %v", order)
+	}
+	got := notices(t, m, id)
+	if !strings.Contains(got[len(got)-1], "does not pursue a goal in Plan mode") {
+		t.Fatalf("notice: %q", got[len(got)-1])
+	}
+
+	// Default chosen while the goal waits: Codex is asked to pursue it.
+	sets := count("thread/goal/set")
+	if err := m.SetOptions(id, Options{Mode: "default"}); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "goal resumed", func() bool { return count("thread/goal/set") == sets+1 })
+	if params := obj(sentMethod(p, "thread/goal/set")["params"]); params["status"] != "active" || params["objective"] != nil {
+		t.Fatalf("resume: %v", params)
+	}
+	waitUntil(t, "notice", func() bool {
+		got := notices(t, m, id)
+		return got[len(got)-1] == "Out of Plan mode: Codex is pursuing the goal."
+	})
+	inMode("default")
+
+	// Not while a turn runs, and not for "/default <task>": the task's turn
+	// comes first and Codex goes on with the goal after it.
+	for _, busy := range []bool{true, false} {
+		before := count("thread/settings/update")
+		if err := m.SetOptions(id, Options{Mode: "plan"}); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, "plan again", func() bool { return count("thread/settings/update") == before+1 })
+		inMode("plan")
+		updates, sets := count("thread/settings/update"), count("thread/goal/set")
+		if busy {
+			m.mu.Lock()
+			r.turn = true
+			m.mu.Unlock()
+			if err := m.SetOptions(id, Options{Mode: "default"}); err != nil {
+				t.Fatal(err)
+			}
+		} else if _, err := m.RunCommand(id, "default", "go on"); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, "default sent", func() bool { return count("thread/settings/update") == updates+1 })
+		syncsDone(r)
+		if count("thread/goal/set") != sets {
+			t.Fatalf("busy=%v: the goal was resumed", busy)
+		}
+		m.receive(id, r.generation, map[string]any{"method": "turn/completed", "params": map[string]any{"turn": map[string]any{"status": "completed"}}})
+		inMode("default")
+	}
+}
+
+// A CLI that cannot take the settings now still gets the goal; the mode
+// goes with the next turn.
+func TestCodexGoalWithoutSettingsUpdate(t *testing.T) {
+	m, p, r, _ := codexReady(t)
+	id := r.session.ID
+	m.store.setting("options:"+id, Options{Mode: "default"})
+	respond := responder(t, m, p, r)
+	respond("thread/goal/set", map[string]any{"goal": threadGoal("ship it", "active")})
+	go func() {
+		for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if in := sentMethod(p, "thread/settings/update"); in != nil {
+				m.receive(id, r.generation, map[string]any{"id": in["id"], "error": map[string]any{"message": "unknown method"}})
+				return
+			}
+		}
+	}()
+	if err := runCmd(m, id, "goal", "ship it"); err != nil {
+		t.Fatal(err)
+	}
+	if got := notices(t, m, id); got[len(got)-1] != "Goal set: ship it" {
+		t.Fatalf("notice: %q", got)
+	}
+	if r.session.Status == "error" {
+		t.Fatal("a refused settings update marked the session as failed")
+	}
+}
+
+// syncsDone waits for the settings syncs under way (codexApplyOptions).
+func syncsDone(r *runtime) {
+	r.syncMu.Lock()
+	r.syncMu.Unlock()
+}
+
+// Woken with the thread in Plan mode while Default was chosen as it slept,
+// the engine gets Default, and the goal that waited in Plan mode starts.
+func TestCodexWakeAppliesTheChosenMode(t *testing.T) {
+	m, p := fixture(t)
+	s, _ := m.Create("codex", t.TempDir(), "wake")
+	m.store.setting("options:"+s.ID, Options{Mode: "default"})
+	_ = m.Start(s.ID)
+	r := m.sessions[s.ID]
+	respond := responder(t, m, p, r)
+	respond("thread/settings/update", map[string]any{})
+	respond("thread/goal/set", map[string]any{"goal": threadGoal("ship it", "active")})
+	m.receive(s.ID, r.generation, map[string]any{"id": "init", "result": map[string]any{}})
+	m.receive(s.ID, r.generation, map[string]any{"id": "thread", "result": map[string]any{"thread": map[string]any{"id": "th"}, "collaborationMode": map[string]any{"mode": "plan"}}})
+	m.mu.Lock()
+	id := r.session.ID
+	m.mu.Unlock()
+	waitUntil(t, "mode sent", func() bool { return sentMethod(p, "thread/settings/update") != nil })
+	if mode := obj(obj(sentMethod(p, "thread/settings/update")["params"])["collaborationMode"])["mode"]; mode != "default" {
+		t.Fatalf("mode %v", mode)
+	}
+	// The goal is read after the thread is ready.
+	m.receive(id, r.generation, map[string]any{"id": "goal", "result": map[string]any{"goal": threadGoal("ship it", "active")}})
+	waitUntil(t, "goal resumed", func() bool { return sentMethod(p, "thread/goal/set") != nil })
+	if params := obj(sentMethod(p, "thread/goal/set")["params"]); params["status"] != "active" || params["objective"] != nil {
+		t.Fatalf("resume: %v", params)
+	}
+}
+
+// "/goal resume" in Plan mode says why nothing starts.
+func TestCodexGoalResumeInPlanMode(t *testing.T) {
+	m, p, r, _ := codexReady(t)
+	id := r.session.ID
+	m.store.setting("options:"+id, Options{Mode: "plan"})
+	respond := responder(t, m, p, r)
+	respond("thread/settings/update", map[string]any{})
+	respond("thread/goal/get", map[string]any{"goal": threadGoal("ship it", "paused")})
+	respond("thread/goal/set", map[string]any{"goal": threadGoal("ship it", "active")})
+	if err := runCmd(m, id, "goal", "resume"); err != nil {
+		t.Fatal(err)
+	}
+	if got := notices(t, m, id); got[len(got)-1] != "Goal resumed."+planHold("plan") {
+		t.Fatalf("notice: %q", got)
+	}
+}

@@ -70,6 +70,10 @@ type runtime struct {
 	goal      *Goal
 	goalScan  *claudeGoalScan
 	goalTimer *time.Timer
+	// Codex: the goal has been read since the engine started; settings
+	// syncs go one at a time (codexSyncSettings).
+	goalRead bool
+	syncMu   sync.Mutex
 	// Codex: an async question awaits an answer; a plan-mode turn ended with
 	// a plan that awaits a decision (planSeen: this turn produced one).
 	asking, planReady, planSeen bool
@@ -649,6 +653,7 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 		if v["error"] == nil {
 			m.setGoal(r, codexGoal(obj(obj(v["result"])["goal"])))
 		}
+		r.goalRead = true
 		return
 	}
 	if m.sideReceive(r, v) {
@@ -741,6 +746,14 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 				p.MarkReady()
 			}
 			m.status(r, "idle")
+			// Codex keeps the mode of the thread's last turn; one changed on
+			// the page while the engine slept is given to it now. Out of Plan
+			// mode, a goal that waited there starts, as Codex starts an
+			// active goal on waking in Default mode anyway.
+			r.goalRead = false
+			if chosen := m.options(r.session.ID); chosen.Mode != "" && chosen.Mode != r.effective.Mode {
+				go m.codexApplyOptions(r.session.ID, r.session.NativeID, true)
+			}
 			// The thread's goal; later changes arrive as notifications.
 			_ = r.proc.Input(map[string]any{"id": "goal", "method": "thread/goal/get", "params": map[string]any{"threadId": r.session.NativeID}})
 			m.scheduleTerminalPoll(r, time.Second)

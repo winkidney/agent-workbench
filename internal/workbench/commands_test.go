@@ -176,6 +176,7 @@ func notices(t *testing.T, m *Manager, id string) []string {
 func TestCodexCommandsDriveTheAppServer(t *testing.T) {
 	m, p, r, answer := codexReady(t)
 	id := r.session.ID
+	responder(t, m, p, r)("thread/settings/update", map[string]any{})
 
 	if res, err := m.RunCommand(id, "plan", ""); err != nil || res.Options.Mode != "plan" || m.options(id).Mode != "plan" {
 		t.Fatalf("/plan: %+v %v", res, err)
@@ -215,7 +216,7 @@ func TestCodexCommandsDriveTheAppServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := notices(t, m, id)
-	if len(got) != 2 || got[0] != "Goal set: ship it" || got[1] != "MCP servers:\ndocs · ready · 2 tools" {
+	if len(got) != 2 || got[0] != "Goal set: ship it"+planHold("plan") || got[1] != "MCP servers:\ndocs · ready · 2 tools" {
 		t.Fatalf("notices: %q", got)
 	}
 	// "/plan task" switches the mode and sends the task as a turn.

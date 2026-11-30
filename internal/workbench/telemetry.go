@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"strings"
@@ -89,16 +90,118 @@ func (m *Manager) options(id string) Options {
 	return o
 }
 func (m *Manager) SetOptions(id string, o Options) error {
+	return m.setOptions(id, o, true)
+}
+
+// setOptions keeps the session's settings. A running Codex engine gets them
+// at once (see codexSyncSettings); with pursue, an active goal held back by
+// Plan mode starts when the mode leaves Plan, which Codex does not do by
+// itself. "/default <task>" sends a task instead, after which Codex goes on
+// with the goal anyway.
+func (m *Manager) setOptions(id string, o Options, pursue bool) error {
 	if err := m.Attach(id); err != nil {
 		return err
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	r := m.find(id)
 	if r.session.ReadOnly || m.catalog.Busy(r.session) && r.proc == nil {
+		m.mu.Unlock()
 		return errors.New("session is active in another client; read-only")
 	}
-	return m.store.setting("options:"+r.session.ID, o)
+	if err := m.store.setting("options:"+r.session.ID, o); err != nil {
+		m.mu.Unlock()
+		return err
+	}
+	live := r.session.Agent == "codex" && r.proc != nil && r.ready
+	key, thread := r.session.ID, r.session.NativeID
+	m.mu.Unlock()
+	if live {
+		go m.codexApplyOptions(key, thread, pursue)
+	}
+	return nil
+}
+
+// codexApplyOptions gives a running Codex engine the chosen settings and,
+// with pursue, starts a goal that waited in Plan mode. One at a time per
+// session, each with the latest choice, so the thread ends with the last.
+func (m *Manager) codexApplyOptions(id, thread string, pursue bool) {
+	m.mu.Lock()
+	r := m.find(id)
+	m.mu.Unlock()
+	if r == nil {
+		return
+	}
+	r.syncMu.Lock()
+	defer r.syncMu.Unlock()
+	if _, leftPlan := m.codexSyncSettings(id, thread); leftPlan && pursue {
+		m.codexPursueGoal(id, thread)
+	}
+}
+
+// codexSyncSettings gives a Codex thread the settings chosen on the page now
+// rather than with the next message. Codex keeps them on the thread (also
+// across a restart) and runs a goal in the thread's own mode: it does not
+// pursue a goal in Plan mode, so a goal set after switching Plan to Default
+// on the page would otherwise wait for the next message. It returns the
+// thread's mode from now on, and whether that left Plan mode. An engine
+// that cannot apply them (an older CLI) still gets them with the next turn.
+func (m *Manager) codexSyncSettings(id, thread string) (mode string, leftPlan bool) {
+	m.mu.Lock()
+	r := m.find(id)
+	if r == nil || r.proc == nil || !r.ready {
+		m.mu.Unlock()
+		return "", false
+	}
+	chosen := m.options(r.session.ID)
+	if chosen.Mode != "" && chosen.Model == "" {
+		chosen.Model = r.effective.Model
+	}
+	was := r.effective.Mode
+	m.mu.Unlock()
+	params := map[string]any{"threadId": thread}
+	codexOptions(params, chosen)
+	if len(params) == 1 {
+		return was, false
+	}
+	if _, err := m.rpc(id, "thread/settings/update", params); err != nil {
+		log.Printf("codex %s: settings wait for the next turn: %v", id, err)
+		return was, false
+	}
+	// In effect now; thread/settings/updated says the same, maybe later.
+	m.mu.Lock()
+	r.effective = mergeOptions(r.effective, chosen)
+	m.mu.Unlock()
+	if chosen.Mode == "" {
+		return was, false
+	}
+	return chosen.Mode, was == "plan" && chosen.Mode != "plan"
+}
+
+// codexPursueGoal starts an active goal that waited while the thread was in
+// Plan mode, as "/goal resume" does, if the session is idle.
+func (m *Manager) codexPursueGoal(id, thread string) {
+	idle := false
+	// Woken, the goal is read just after the thread is ready.
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		m.mu.Lock()
+		r := m.find(id)
+		read := r != nil && r.goalRead
+		// Not while a message is on its way (phase): its turn comes
+		// first, and Codex goes on with the goal after it.
+		idle = read && r.proc != nil && r.goal != nil && r.goal.Status == "active" && !r.turn && r.phase == "" && len(r.pending) == 0
+		m.mu.Unlock()
+		if read || time.Now().After(deadline) {
+			break
+		}
+	}
+	if !idle {
+		return
+	}
+	if _, err := m.rpc(id, "thread/goal/set", map[string]any{"threadId": thread, "status": "active", "origin": "user"}); err != nil {
+		log.Printf("codex %s: goal not resumed after leaving Plan mode: %v", id, err)
+		return
+	}
+	m.notice(id, "Out of Plan mode: Codex is pursuing the goal.")
 }
 
 // Control connections do not create threads, send prompts or start MCP servers.
@@ -1069,6 +1172,11 @@ func (m *Manager) claudeModeReported(r *runtime, mode string) {
 func rpcTimeout(method string) time.Duration {
 	if method == "side_question" {
 		return 12 * time.Minute
+	}
+	// Only an early start for settings the next turn carries anyway; a CLI
+	// that does not answer must not hold up /goal.
+	if method == "thread/settings/update" {
+		return 5 * time.Second
 	}
 	return 20 * time.Second
 }
