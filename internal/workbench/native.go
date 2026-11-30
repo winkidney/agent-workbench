@@ -589,8 +589,19 @@ func (c *NativeCatalog) ClaudeStatus(s Session) string {
 // the name guards against a reused PID.
 var claudeProcessNames = []string{"claude", "node"}
 
+// claudeOwnerPID is the live Claude process registered for the session.
+func (c *NativeCatalog) claudeOwnerPID(s Session) (int, bool) {
+	pid := 0
+	_, ok := c.claudeOwnerWith(s, nil, &pid)
+	return pid, ok
+}
+
 // claudeOwner finds the live Claude process registered for the session.
 func (c *NativeCatalog) claudeOwner(s Session, ours func(pid int) bool) (string, bool) {
+	return c.claudeOwnerWith(s, ours, nil)
+}
+
+func (c *NativeCatalog) claudeOwnerWith(s Session, ours func(pid int) bool, found *int) (string, bool) {
 	files, _ := filepath.Glob(filepath.Join(c.ClaudeHome, "sessions", "*.json"))
 	for _, file := range files {
 		data, err := os.ReadFile(file)
@@ -607,6 +618,9 @@ func (c *NativeCatalog) claudeOwner(s Session, ours func(pid int) bool) (string,
 			continue
 		}
 		if processMatches(v.PID, strings.Trim(string(v.ProcStart), "\"")) {
+			if found != nil {
+				*found = v.PID
+			}
 			return v.Status, true
 		}
 	}
@@ -912,6 +926,9 @@ func (m *Manager) Attach(id string) error {
 	}
 	s, ok := m.catalog.Find(id)
 	if !ok {
+		if m.attachPendingFork(id) {
+			return nil
+		}
 		return errors.New("native session not found")
 	}
 	m.sessions[id] = &runtime{session: s, pending: map[string]any{}, previews: map[string]*Preview{}, last: time.Now()}
@@ -923,6 +940,7 @@ func (m *Manager) NativeList() ([]Session, error) {
 		return nil, err
 	}
 	m.mu.Lock()
+	m.attachPendingForks()
 	for i, s := range list {
 		if related := m.activity.Related(s.ID); len(related) > 0 {
 			list[i].Related = related
@@ -965,7 +983,10 @@ func (m *Manager) NativeList() ([]Session, error) {
 		}
 	}
 	for _, r := range m.sessions {
-		if r.proc == nil || r.session.NativeID == "" {
+		// A Claude fork is listed before its first message makes it a
+		// native session (fork.go).
+		pendingFork := r.fork != nil && r.session.Agent == "claude"
+		if (r.proc == nil || r.session.NativeID == "") && !pendingFork {
 			continue
 		}
 		found := false

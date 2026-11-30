@@ -18,7 +18,9 @@ import (
 // working-directory changes inside the session are ignored.
 type Session struct {
 	// How to start this session's CLI, set as its engine starts.
-	run       agentRun
+	run agentRun
+	// The conversation a fork starts from, until it has its own.
+	fork      *forkSource
 	Workspace string `json:"workspace"`
 	// Origin: project, automation (codex exec), temporary or chat (home / app chats).
 	Origin string `json:"origin,omitempty"`
@@ -132,7 +134,7 @@ func (s *Store) Forget(id string) error {
 		"DELETE FROM session_activity WHERE id = ?1",
 		"DELETE FROM file_previews WHERE session = ?1",
 		"DELETE FROM preview_tabs WHERE session = ?1",
-		"DELETE FROM settings WHERE key = 'options:' || ?1 OR key = 'telemetry:' || ?1 OR key = 'goal:' || ?1",
+		"DELETE FROM settings WHERE key = 'options:' || ?1 OR key = 'telemetry:' || ?1 OR key = 'goal:' || ?1 OR key = 'fork:' || ?1",
 		"DELETE FROM cache WHERE key = 'history_usage:' || ?1",
 	} {
 		if _, err := s.db.Exec(q, id); err != nil {
@@ -141,6 +143,17 @@ func (s *Store) Forget(id string) error {
 	}
 	return nil
 }
+
+// session reads one saved session.
+func (s *Store) session(id string) (Session, bool) {
+	var v Session
+	err := s.db.QueryRow(`SELECT id, agent, cwd, title, native_id, status, updated FROM sessions WHERE id=?`, id).Scan(&v.ID, &v.Agent, &v.Cwd, &v.Title, &v.NativeID, &v.Status, &v.Updated)
+	if err != nil {
+		return v, false
+	}
+	return v, true
+}
+
 func (s *Store) List() ([]Session, error) {
 	rows, err := s.db.Query(`SELECT * FROM sessions ORDER BY updated DESC`)
 	if err != nil {

@@ -74,6 +74,8 @@ type runtime struct {
 	// syncs go one at a time (codexSyncSettings).
 	goalRead bool
 	syncMu   sync.Mutex
+	// A fork's source until its own native session exists (fork.go).
+	fork *forkSource
 	// Codex: an async question awaits an answer; a plan-mode turn ended with
 	// a plan that awaits a decision (planSeen: this turn produced one).
 	asking, planReady, planSeen bool
@@ -338,7 +340,9 @@ func (m *Manager) Start(id string) error {
 	r.caps, r.steering = nil, nil
 	// The program and home in use; a launcher that needs a program and
 	// finds none says so itself.
+	m.loadFork(r)
 	launched := r.session
+	launched.fork = r.fork
 	if run, err := m.cli(launched.Agent); err == nil {
 		launched.run = run
 	}
@@ -721,6 +725,14 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 				// history comes from thread/turns/list. Codex 0.167 sends a
 				// deprecation notice on every resume that returns all turns.
 				params["excludeTurns"] = true
+			} else if r.fork != nil {
+				// A fork, made in this engine so the new thread is this
+				// session's (fork.go). Its goal waits for its first turn,
+				// not to work alongside the source.
+				method = "thread/fork"
+				params["threadId"] = r.fork.From
+				params["excludeTurns"] = true
+				params["deferGoalContinuation"] = true
 			}
 			_ = r.proc.Input(map[string]any{"id": "thread", "method": method, "params": params})
 		case "thread":
@@ -737,6 +749,7 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 				if oldID != r.session.ID {
 					m.moveSessionRows(oldID, r.session.ID)
 				}
+				m.forked(r, oldID)
 				if newThread && r.session.ExplicitName && r.session.Title != "" {
 					_ = r.proc.Input(map[string]any{"id": "name", "method": "thread/name/set", "params": map[string]any{"threadId": r.session.NativeID, "name": r.session.Title}})
 				}
@@ -858,6 +871,7 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 			if oldID != r.session.ID {
 				m.moveSessionRows(oldID, r.session.ID)
 			}
+			m.forked(r, oldID)
 			// A session just started has no time of its own until the
 			// CLI's records are read: now, so it sorts with the newest.
 			if r.session.Updated == "" {
@@ -1550,6 +1564,14 @@ func agentCommand(s Session) (string, []string, error) {
 	args = append(args, claudeTakes(binary, "--include-hook-events", "--prompt-suggestions")...)
 	if s.NativeID != "" {
 		args = append(args, "--resume", s.NativeID)
+	} else if s.fork != nil {
+		// A fork: the new record is written with the first message, under
+		// the id chosen for it (fork.go).
+		args = append(args, "--resume", s.fork.From, "--fork-session", "--session-id", s.fork.Session)
+		// Its own name: the copied record carries the source's.
+		if s.Title != "" {
+			args = append(args, "--name", s.Title)
+		}
 	} else if s.ExplicitName && s.Title != "" {
 		args = append(args, "--name", s.Title)
 	}

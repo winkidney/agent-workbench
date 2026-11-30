@@ -56,7 +56,7 @@ var workbenchCommands = []workbenchCommand{
 	{agents: "codex", Command: Command{Name: "review", ArgumentHint: "[instructions]", Description: "Review the current changes for issues"}},
 	{agents: "codex", Command: Command{Name: "goal", ArgumentHint: "[<objective>|clear|edit|pause|resume]", Description: "Set, show, pause or clear the goal of a long task"}},
 	{agents: "codex", Command: Command{Name: "rename", ArgumentHint: "<name>", Description: "Rename the current thread"}},
-	{agents: "codex", Command: Command{Name: "fork", Description: "Fork the current chat into a new session"}},
+	{Command: Command{Name: "fork", Description: "Fork the current chat into a new session"}},
 	{agents: "codex", Command: Command{Name: "mcp", Description: "List MCP servers and their tools"}},
 	{agents: "codex", Command: Command{Name: "diff", Description: "Show git diff, including untracked files"}},
 	{agents: "codex", Command: Command{Name: "new", Description: "Start a new chat in this project", Action: "new"}},
@@ -214,6 +214,11 @@ func (m *Manager) RunCommand(id, name, args string) (CommandResult, error) {
 		}
 		return res, err
 	}
+	if cmd.Name == "fork" {
+		forked, err := m.Fork(id)
+		res.Session = forked
+		return res, err
+	}
 	setOption := func(change func(*Options)) error {
 		o := m.options(id)
 		change(&o)
@@ -298,56 +303,6 @@ func (m *Manager) RunCommand(id, name, args string) (CommandResult, error) {
 			return res, err
 		}
 		m.notice(id, mcpSummary(v))
-		return res, nil
-	case "fork":
-		// Only the new thread's id is used, as with thread/resume.
-		v, err := m.rpc(id, "thread/fork", map[string]any{"threadId": thread, "excludeTurns": true})
-		if err != nil {
-			return res, err
-		}
-		forked := str(obj(v["thread"])["id"])
-		if forked == "" {
-			return res, errors.New("fork returned no thread")
-		}
-		// Name the fork after its source. The fork stays loaded (and
-		// write-locked) in this engine, which thread/unsubscribe does not
-		// release, so this engine goes to sleep: the session is idle (a fork
-		// needs no running turn), and the new session can run in its own.
-		m.mu.Lock()
-		title := r.session.Title
-		m.mu.Unlock()
-		if title != "" {
-			named := make(chan struct{})
-			go func() {
-				defer close(named)
-				_, _ = m.rpc(id, "thread/name/set", map[string]any{"threadId": forked, "name": title + " (fork)"})
-			}()
-			select {
-			case <-named:
-			case <-time.After(3 * time.Second):
-			}
-		}
-		// Right after a cold start the MCP servers still count as work until
-		// they settle, so retry for a while; previews or a real background
-		// process keep the engine (and the fork read-only) until it sleeps.
-		slept := false
-		for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(500 * time.Millisecond) {
-			if m.Stop(id, true) == nil {
-				slept = true
-				break
-			}
-			if time.Now().After(deadline) {
-				break
-			}
-		}
-		if !slept {
-			m.notice(id, "Forked. The fork opens read-only until this session's engine goes to sleep (it has previews or background work).")
-		}
-		m.catalog.mu.Lock()
-		m.catalog.updated = time.Time{}
-		m.catalog.mu.Unlock()
-		res.Session = nativeKey("codex", forked)
-		m.notice(id, "Forked into a new session.")
 		return res, nil
 	}
 	return res, fmt.Errorf("/%s is handled by the page", cmd.Name)

@@ -229,19 +229,40 @@ func TestCodexCommandsDriveTheAppServer(t *testing.T) {
 	}
 	m.receive(id, r.generation, map[string]any{"method": "turn/completed", "params": map[string]any{"turn": map[string]any{"status": "completed"}}})
 
-	answer("thread/fork", map[string]any{"thread": map[string]any{"id": "forked"}})
-	if res, err := m.RunCommand(id, "fork", ""); err != nil || res.Session != "codex:forked" {
-		t.Fatalf("fork: %+v %v", res, err)
+	// The fork is made by its own engine, not this one, which keeps running.
+	m.store.setting("options:"+id, Options{Model: "m1"})
+	type forkResult struct {
+		res CommandResult
+		err error
 	}
-	if fork := obj(sentMethod(p, "thread/fork")["params"]); fork["excludeTurns"] != true {
-		t.Fatalf("fork asked for the full history: %v", fork)
+	forkDone := make(chan forkResult, 1)
+	go func() {
+		res, err := m.RunCommand(id, "fork", "")
+		forkDone <- forkResult{res, err}
+	}()
+	nr := forkingRuntime(t, m)
+	m.receive(nr.session.ID, nr.generation, map[string]any{"id": "init", "result": map[string]any{}})
+	waitUntil(t, "thread/fork", func() bool { return sentMethod(p, "thread/fork") != nil })
+	fork := sentMethod(p, "thread/fork")
+	if fork["id"] != "thread" {
+		t.Fatalf("the fork was not asked of the new engine: %v", fork)
 	}
-	// The fork stays loaded in this engine, so the engine goes to sleep.
+	if params := obj(fork["params"]); params["threadId"] != "th" || params["excludeTurns"] != true || params["deferGoalContinuation"] != true {
+		t.Fatalf("fork params: %v", params)
+	}
+	m.receive(nr.session.ID, nr.generation, map[string]any{"id": "thread", "result": map[string]any{"thread": map[string]any{"id": "forked"}}})
+	fr := <-forkDone
+	if fr.err != nil || fr.res.Session != "codex:forked" {
+		t.Fatalf("fork: %+v %v", fr.res, fr.err)
+	}
 	m.mu.Lock()
-	asleep := r.proc == nil
+	sourceAwake, forked := r.proc != nil, m.find("codex:forked")
 	m.mu.Unlock()
-	if !asleep {
-		t.Fatal("source engine still holds the fork")
+	if !sourceAwake {
+		t.Fatal("the source engine was stopped")
+	}
+	if forked == nil || forked.fork != nil || !strings.HasSuffix(forked.session.Title, "(fork)") || forked.session.ReadOnly || m.options("codex:forked").Model != "m1" {
+		t.Fatalf("forked session: %+v", forked)
 	}
 	if _, err := m.RunCommand(id, "theme", "dark"); err == nil {
 		t.Fatal("unknown command accepted")
@@ -330,5 +351,103 @@ func TestClaudeHistoryShowsPeerMessages(t *testing.T) {
 	json.Unmarshal(page.Events[2].Data, &v)
 	if v["type"] != "workbench_peer" || !strings.HasPrefix(str(v["key"]), "peer:ac78:") || v["body"] != "## Late" {
 		t.Fatalf("queued peer record: %s", page.Events[2].Data)
+	}
+}
+
+// forkingRuntime waits for the session a fork is starting.
+func forkingRuntime(t *testing.T, m *Manager) *runtime {
+	t.Helper()
+	var nr *runtime
+	waitUntil(t, "fork session", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		for _, x := range m.sessions {
+			if x.fork != nil && x.proc != nil {
+				nr = x
+				return true
+			}
+		}
+		return false
+	})
+	return nr
+}
+
+// A fork Codex refuses leaves no session behind.
+func TestCodexForkThatFails(t *testing.T) {
+	m, _, r, _ := codexReady(t)
+	got := make(chan error, 1)
+	go func() {
+		_, err := m.RunCommand(r.session.ID, "fork", "")
+		got <- err
+	}()
+	nr := forkingRuntime(t, m)
+	tmp := nr.session.ID
+	m.receive(tmp, nr.generation, map[string]any{"id": "init", "result": map[string]any{}})
+	m.receive(tmp, nr.generation, map[string]any{"id": "thread", "error": map[string]any{"message": "no such thread"}})
+	if err := <-got; err == nil {
+		t.Fatal("a failed fork reported success")
+	}
+	m.mu.Lock()
+	left := m.sessions[tmp]
+	m.mu.Unlock()
+	if left != nil {
+		t.Fatal("the failed fork's session was kept")
+	}
+}
+
+// A Claude fork is written with its first message: until then the source
+// is kept, and the engine starts with --resume --fork-session under the id
+// chosen for it, which the session then takes.
+func TestClaudeForkWaitsForItsFirstMessage(t *testing.T) {
+	m, _ := fixture(t)
+	m.catalog.CodexHome, m.catalog.ClaudeHome = t.TempDir(), t.TempDir()
+	s, _ := m.Create("claude", t.TempDir(), "src")
+	m.mu.Lock()
+	m.sessions[s.ID].session.NativeID = "src-native"
+	m.mu.Unlock()
+	res, err := m.RunCommand(s.ID, "fork", "")
+	if err != nil || res.Session == "" {
+		t.Fatalf("fork: %+v %v", res, err)
+	}
+	var f forkSource
+	m.store.readSetting("fork:"+res.Session, &f)
+	if f.From != "src-native" || f.Session == "" {
+		t.Fatalf("kept source: %+v", f)
+	}
+	// As after a restart (or its idle runtime dropped): listed and started
+	// from what was kept.
+	m.mu.Lock()
+	delete(m.sessions, res.Session)
+	m.mu.Unlock()
+	listed, _ := m.NativeList()
+	found := false
+	for _, x := range listed {
+		found = found || x.ID == res.Session && strings.HasSuffix(x.Title, "(fork)")
+	}
+	if !found {
+		t.Fatal("the fork is not listed before its first message")
+	}
+	if err := m.Start(res.Session); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	nr := m.find(res.Session)
+	launched := nr.session
+	launched.fork = nr.fork
+	launched.run.Binary = "/nonexistent/claude"
+	gen := nr.generation
+	m.mu.Unlock()
+	_, args, _ := agentCommand(launched)
+	if !strings.Contains(strings.Join(args, " "), "--resume src-native --fork-session --session-id "+f.Session+" --name src (fork)") {
+		t.Fatalf("args: %v", args)
+	}
+	m.receive(res.Session, gen, map[string]any{"type": "system", "subtype": "init", "session_id": f.Session})
+	m.mu.Lock()
+	taken := m.find("claude:" + f.Session)
+	m.mu.Unlock()
+	var after forkSource
+	m.store.readSetting("fork:"+res.Session, &after)
+	if taken == nil || taken.fork != nil || after.From != "" {
+		t.Fatalf("after the first message: %+v %+v", taken, after)
 	}
 }
