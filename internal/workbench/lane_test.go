@@ -93,6 +93,10 @@ func TestApprovingWaitingRunsSendsThemTogether(t *testing.T) {
 	}
 	fake.waitFor(t, 1)
 	sent := waitRun(t, m, first.ID, "sent")
+	// The run is sent (the lane taken) before delivery names its session.
+	for deadline := time.Now().Add(5 * time.Second); sent.Session == "" && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		sent = waitRun(t, m, first.ID, "sent")
+	}
 	if sent.Merged != 2 || sent.Session != "s1" || sent.Assistant != "mail" {
 		t.Fatalf("sent: %+v", sent)
 	}
