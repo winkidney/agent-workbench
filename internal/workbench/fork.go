@@ -34,7 +34,8 @@ func (m *Manager) Fork(id string) (string, error) {
 	if title == "" {
 		title = "Session"
 	}
-	s, err := m.CreateSession(src.Agent, src.Cwd, title+" (fork)", "")
+	// Marked at the start, where a long title is not cut off.
+	s, err := m.CreateSession(src.Agent, src.Cwd, "Fork: "+title, "")
 	if err != nil {
 		return "", err
 	}
@@ -124,7 +125,7 @@ func (m *Manager) attachPendingFork(id string) bool {
 	if !ok || s.NativeID != "" {
 		return false
 	}
-	// A fork's title is its own ("<source> (fork)").
+	// A fork's title is its own ("Fork: <source>").
 	s.Status, s.ExplicitName = "sleeping", true
 	m.sessions[id] = &runtime{session: s, pending: map[string]any{}, previews: map[string]*Preview{}, last: time.Now(), fork: &f}
 	return true
@@ -148,6 +149,35 @@ func (m *Manager) attachPendingForks() {
 	for _, id := range ids {
 		if m.find(id) == nil {
 			m.attachPendingFork(id)
+		}
+	}
+}
+
+// pendingFork is whether the session is a Claude fork waiting for its first
+// message.
+func (m *Manager) pendingFork(id string) bool {
+	if m.Attach(id) != nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.find(id)
+	return r != nil && r.fork != nil && r.session.NativeID == ""
+}
+
+// forkedAs waits for a fork's first message to make it a native session and
+// returns the session it now is (still id if that has not happened yet).
+func (m *Manager) forkedAs(id string) string {
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(25 * time.Millisecond) {
+		m.mu.Lock()
+		r := m.find(id)
+		now, native := id, ""
+		if r != nil {
+			now, native = r.session.ID, r.session.NativeID
+		}
+		m.mu.Unlock()
+		if native != "" || r == nil || time.Now().After(deadline) {
+			return now
 		}
 	}
 }

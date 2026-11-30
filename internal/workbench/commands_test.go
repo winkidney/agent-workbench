@@ -261,7 +261,7 @@ func TestCodexCommandsDriveTheAppServer(t *testing.T) {
 	if !sourceAwake {
 		t.Fatal("the source engine was stopped")
 	}
-	if forked == nil || forked.fork != nil || !strings.HasSuffix(forked.session.Title, "(fork)") || forked.session.ReadOnly || m.options("codex:forked").Model != "m1" {
+	if forked == nil || forked.fork != nil || !strings.HasPrefix(forked.session.Title, "Fork: ") || forked.session.ReadOnly || m.options("codex:forked").Model != "m1" {
 		t.Fatalf("forked session: %+v", forked)
 	}
 	if _, err := m.RunCommand(id, "theme", "dark"); err == nil {
@@ -422,7 +422,7 @@ func TestClaudeForkWaitsForItsFirstMessage(t *testing.T) {
 	listed, _ := m.NativeList()
 	found := false
 	for _, x := range listed {
-		found = found || x.ID == res.Session && strings.HasSuffix(x.Title, "(fork)")
+		found = found || x.ID == res.Session && strings.HasPrefix(x.Title, "Fork: ")
 	}
 	if !found {
 		t.Fatal("the fork is not listed before its first message")
@@ -438,7 +438,7 @@ func TestClaudeForkWaitsForItsFirstMessage(t *testing.T) {
 	gen := nr.generation
 	m.mu.Unlock()
 	_, args, _ := agentCommand(launched)
-	if !strings.Contains(strings.Join(args, " "), "--resume src-native --fork-session --session-id "+f.Session+" --name src (fork)") {
+	if !strings.Contains(strings.Join(args, " "), "--resume src-native --fork-session --session-id "+f.Session+" --name Fork: src") {
 		t.Fatalf("args: %v", args)
 	}
 	m.receive(res.Session, gen, map[string]any{"type": "system", "subtype": "init", "session_id": f.Session})

@@ -684,8 +684,13 @@ export default function App() {
           }
         }
       }
-      await api("sessions/" + active + "/" + action, "POST", body);
+      const res = await api<{ session?: string } | null>(
+        "sessions/" + active + "/" + action,
+        "POST",
+        body,
+      );
       await refresh();
+      return res;
     } catch (e) {
       catchError(e);
       throw e;
@@ -1109,7 +1114,12 @@ export default function App() {
         from: transcript.state.keys.length,
       });
     try {
-      await act("send", { text, queue, images, files });
+      const res = await act("send", { text, queue, images, files });
+      // A Claude fork became its own session with this message: follow it.
+      if (res?.session && res.session !== current.id) {
+        setSending(null);
+        selectSession(res.session);
+      }
     } catch (e) {
       // Not sent: its text goes back to the composer.
       setSending(null);

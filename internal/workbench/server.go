@@ -958,7 +958,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		own := rt.proc != nil
 		m.mu.Unlock()
 		v, err := m.catalog.History(native, r.URL.Query().Get("before"), limit)
-		if errors.Is(err, errNoTranscript) && own {
+		if errors.Is(err, errNoTranscript) && (own || rt.fork != nil) {
 			// A new session's engine runs here but Claude has not written
 			// its transcript yet: nothing to show before the live events.
 			v, err = HistoryPage{Events: []Event{}}, nil
@@ -1124,7 +1124,13 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			} else if err == nil {
-				err = m.SendWith(id, v.Text, v.Images)
+				pending := m.pendingFork(id)
+				if err = m.SendWith(id, v.Text, v.Images); err == nil && pending {
+					// A Claude fork becomes its native session with this
+					// message: the page follows it there.
+					writeJSON(w, map[string]any{"ok": true, "session": m.forkedAs(id)})
+					return
+				}
 			}
 		case "queue-resume":
 			err = m.ResumeQueue(id)
