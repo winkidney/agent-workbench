@@ -28,6 +28,7 @@ import {
   type Route,
 } from "./commands";
 import { goalIntent, type Goal } from "./goal";
+import { ElsewhereBar } from "./ElsewhereBar";
 import { shownSuggestion } from "./suggestion";
 import { pastedImages, useAttachments, type Attachment } from "./attachments";
 import { AddFiles, AttachmentStrip, useFileDrop } from "./AttachmentStrip";
@@ -429,6 +430,7 @@ export function Composer({
           </span>
         </div>
       )}
+      <ElsewhereBar session={session} />
       <form
         className={
           "composer" +

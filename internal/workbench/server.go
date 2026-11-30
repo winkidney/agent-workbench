@@ -557,6 +557,16 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, m.Live(id))
 			return
 		}
+		if parts[2] == "holder" && r.Method == "GET" {
+			h, err := m.SessionHolder(id)
+			if err != nil {
+				bad(w, err)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, h)
+			return
+		}
 		if parts[2] == "background-output" && r.Method == "GET" {
 			text, err := m.TaskOutput(id, r.URL.Query().Get("task"))
 			if err != nil {
@@ -1128,6 +1138,20 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
+		case "end-elsewhere":
+			// Ends what holds the session in another client (ADR 0033).
+			var v struct{ PID int }
+			_ = json.NewDecoder(r.Body).Decode(&v)
+			h, endErr := m.EndElsewhere(id, v.PID)
+			if errors.Is(endErr, errHeldElsewhere) {
+				http.Error(w, endErr.Error(), http.StatusConflict)
+				return
+			}
+			if endErr == nil {
+				writeJSON(w, h)
+				return
+			}
+			err = endErr
 		case "command":
 			var v struct{ Name, Args string }
 			if err = decode(w, r, &v); err == nil {
