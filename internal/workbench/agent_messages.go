@@ -22,8 +22,17 @@ const (
 	msgTag           = "msg:"
 	repTag           = "rep:"
 	// An ask sent while handling an ask is one level deeper; deeper than
-	// this is refused (agents asking each other in a loop).
+	// this is refused (agents passing a question on and on).
 	messageDepthMax = 4
+	// An ask sent while handling an answer is one more round at the same
+	// level: an agent working through steps with another. More rounds than
+	// this in a row are refused (two agents asking back for ever).
+	messageRoundsMax = 20
+	// Messages that came, one from another, of one message sent outside
+	// them (in a turn of the user's, say). Both kinds of ask can follow any
+	// message, so the limits above alone would let tens of thousands come
+	// of it.
+	messageTreeMax = 60
 	// Messages a session may send in messageRateWindow.
 	messageRateMax    = 30
 	messageRateWindow = 10 * time.Minute
@@ -53,8 +62,13 @@ type AgentMessage struct {
 	ReplyStatus string `json:"replyStatus,omitempty"`
 	// Where the answer went (the sender's session, or its assistant's
 	// current topic).
-	ReplyTo  string `json:"replyTo,omitempty"`
-	Depth    int    `json:"depth"`
+	ReplyTo string `json:"replyTo,omitempty"`
+	Depth   int    `json:"depth"`
+	// Asks in a row, each sent while handling an answer to the one before.
+	Rounds int `json:"rounds,omitempty"`
+	// The message this one came of, sent outside any message's turn (its
+	// own id when it was).
+	Root     string `json:"root,omitempty"`
 	Created  string `json:"created"`
 	Answered string `json:"answered,omitempty"`
 	// Waiting in a queue the user paused (computed, not stored).
@@ -80,6 +94,13 @@ func (s *Store) message(id string) (AgentMessage, error) {
 	}
 	var v AgentMessage
 	return v, json.Unmarshal([]byte(data), &v)
+}
+
+// messagesOf counts the messages that came of root, root among them.
+func (s *Store) messagesOf(root string) int {
+	var n int
+	s.db.QueryRow(`SELECT count(*) FROM agent_messages WHERE id=? OR json_extract(data,'$.root')=?`, root, root).Scan(&n)
+	return n
 }
 
 func (s *Store) messagesWhere(where string, args ...any) ([]AgentMessage, error) {
@@ -165,14 +186,31 @@ func (m *Manager) AgentAsk(req AgentMessageRequest) (AgentMessageResult, error) 
 		if a, ok := m.assistantAt(from.Cwd); ok {
 			v.FromDir, v.FromLabel = a.Dir, a.Name+": "+from.Title
 		}
-		// One level deeper than the message the sender is handling.
-		if parent := m.handlingMessage(from.ID); parent != "" {
+		// Handling a message, an ask is one level deeper (and starts its
+		// own rounds); handling the answer to one, it is one more round at
+		// that message's level. A turn of the user's starts again.
+		v.Root = v.ID
+		if parent, answer := m.handlingMessage(from.ID); parent != "" {
 			if p, err := m.store.message(parent); err == nil {
-				v.Depth = p.Depth + 1
+				v.Depth, v.Rounds, v.Root = p.Depth+1, 0, p.Root
+				if answer {
+					v.Depth, v.Rounds = p.Depth, p.Rounds+1
+				}
+				if v.Root == "" {
+					v.Root = p.ID
+				}
 			}
 		}
 		if v.Depth > messageDepthMax {
-			return AgentMessageResult{}, fmt.Errorf("refused: %d agents in a row asked each other; answer what you have instead", v.Depth)
+			return AgentMessageResult{}, fmt.Errorf("refused: %d agents in a row asked each other; answer with what you have (the user can tell you to go on)", v.Depth)
+		}
+		if v.Rounds > messageRoundsMax {
+			return AgentMessageResult{}, fmt.Errorf("refused: %d asks in a row, each after an answer, without the user; report what you have to the user, who can tell you to go on", v.Rounds)
+		}
+		if v.Root != v.ID {
+			if n := m.store.messagesOf(v.Root); n >= messageTreeMax {
+				return AgentMessageResult{}, fmt.Errorf("refused: %d messages between agents already came of one message, without the user; report what you have to the user, who can tell you to go on", n)
+			}
 		}
 		since := time.Now().Add(-messageRateWindow).UTC().Format(time.RFC3339Nano)
 		if recent, _ := m.store.messagesWhere(`sender=? AND created>?`, from.ID, since); len(recent) >= messageRateMax {
@@ -323,21 +361,20 @@ func (m *Manager) deliverMessage(v AgentMessage, t messageTarget) (AgentMessageR
 }
 
 // handlingMessage is the message the session's current turn handles, if
-// it handles one.
-// A turn handling an answer counts as handling the message answered, so
-// agents answering and asking back in turn reach the depth limit too.
-func (m *Manager) handlingMessage(session string) string {
+// it handles one, and whether the turn handles its answer (the session
+// asked it) rather than the message itself.
+func (m *Manager) handlingMessage(session string) (id string, answer bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if r := m.find(session); r != nil {
 		if id, ok := strings.CutPrefix(r.routineRun, msgTag); ok {
-			return id
+			return id, false
 		}
 		if id, ok := strings.CutPrefix(r.routineRun, repTag); ok {
-			return id
+			return id, true
 		}
 	}
-	return ""
+	return "", false
 }
 
 func (m *Manager) continuousDir(dir string) bool {

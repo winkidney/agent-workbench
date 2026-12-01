@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -142,9 +143,32 @@ func TestAsksAreLimited(t *testing.T) {
 	m.mu.Lock()
 	m.find("codex:nb").routineRun = msgTag + "m-deep"
 	m.mu.Unlock()
-	if _, err := m.AgentAsk(AgentMessageRequest{Caller: "codex:nb", To: "codex:na", Text: "And you?", Ask: true}); err == nil || !strings.Contains(err.Error(), "in a row") {
+	if _, err := m.AgentAsk(AgentMessageRequest{Caller: "codex:nb", To: "codex:na", Text: "And you?", Ask: true}); err == nil || !strings.Contains(err.Error(), "agents in a row") {
 		t.Fatalf("a deep ask: %v", err)
 	}
+	long := AgentMessage{ID: "m-long", Kind: "ask", Rounds: messageRoundsMax, Created: time.Now().UTC().Format(time.RFC3339Nano), Status: "answered"}
+	m.store.saveMessage(long)
+	m.mu.Lock()
+	m.find("codex:nb").routineRun = repTag + "m-long"
+	m.mu.Unlock()
+	if _, err := m.AgentAsk(AgentMessageRequest{Caller: "codex:nb", To: "codex:na", Text: "Next?", Ask: true}); err == nil || !strings.Contains(err.Error(), "each after an answer") || !strings.Contains(err.Error(), "the user, who can tell you to go on") {
+		t.Fatalf("a long run of asks: %v", err)
+	}
+	// However the asks went, no more than messageTreeMax come of one.
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	m.store.saveMessage(AgentMessage{ID: "m-root", Kind: "ask", Created: now, Status: "answered"})
+	for i := 1; i < messageTreeMax; i++ {
+		m.store.saveMessage(AgentMessage{ID: fmt.Sprintf("m-t%d", i), Kind: "ask", Root: "m-root", Depth: 1, Created: now, Status: "answered"})
+	}
+	m.mu.Lock()
+	m.find("codex:nb").routineRun = msgTag + "m-t1"
+	m.mu.Unlock()
+	if _, err := m.AgentAsk(AgentMessageRequest{Caller: "codex:nb", To: "codex:na", Text: "More?", Ask: true}); err == nil || !strings.Contains(err.Error(), "already came of one message") {
+		t.Fatalf("a large tree of asks: %v", err)
+	}
+	m.mu.Lock()
+	m.find("codex:nb").routineRun = ""
+	m.mu.Unlock()
 	for _, to := range []string{"", "nobody", "codex:n", "codex:na"} {
 		if _, err := m.AgentAsk(AgentMessageRequest{Caller: "codex:na", To: to, Text: "x"}); err == nil {
 			t.Errorf("target %q accepted", to)
@@ -152,6 +176,74 @@ func TestAsksAreLimited(t *testing.T) {
 	}
 	if len(sent("na")) != 0 {
 		t.Fatal("a refused message was sent")
+	}
+}
+
+// An agent working through steps with another, asking the next one as
+// each answer comes, stays at one level: more rounds than the depth limit
+// go through. Asking back while handling an ask is a level deeper.
+func TestAsksAfterAnswersAreRounds(t *testing.T) {
+	m, _, sent, end := messagePair(t)
+	var first, last string
+	for i := 0; i < 6; i++ {
+		if i > 0 {
+			msgWait(t, "the answer is being handled", func() bool {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				return m.find("codex:na").routineRun == repTag+last
+			})
+		}
+		res, err := m.AgentAsk(AgentMessageRequest{Caller: "codex:na", To: "codex:nb", Text: fmt.Sprintf("Step %d?", i+1), Ask: true})
+		if err != nil {
+			t.Fatalf("step %d: %v", i+1, err)
+		}
+		if i == 0 {
+			first = res.Message.ID
+		}
+		if v := res.Message; v.Depth != 0 || v.Rounds != i || v.Root != first {
+			t.Fatalf("step %d: depth %d, rounds %d, root %s", i+1, v.Depth, v.Rounds, v.Root)
+		}
+		last = res.Message.ID
+		if i > 0 {
+			end("codex:na", "", "completed")
+		}
+		msgWait(t, "the step reached nb", func() bool { return len(sent("nb")) == i+1 })
+		if i == 5 {
+			break
+		}
+		end("codex:nb", fmt.Sprintf("Step %d done.", i+1), "completed")
+		msgWait(t, "the answer reached na", func() bool { return len(sent("na")) == i+1 })
+	}
+	msgWait(t, "nb handles the last step", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.find("codex:nb").routineRun == msgTag+last
+	})
+	res, err := m.AgentAsk(AgentMessageRequest{Caller: "codex:nb", To: "codex:na", Text: "Which build?", Ask: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := res.Message; v.Depth != 1 || v.Rounds != 0 || v.Root != first {
+		t.Fatalf("an ask back: depth %d, rounds %d, root %s", v.Depth, v.Rounds, v.Root)
+	}
+	// A turn of the user's starts again.
+	msgWait(t, "na handles the ask back", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.find("codex:na").routineRun == msgTag+res.Message.ID
+	})
+	end("codex:na", "The main build.", "completed")
+	msgWait(t, "na's turn ended", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.find("codex:na").routineRun == ""
+	})
+	res, err = m.AgentAsk(AgentMessageRequest{Caller: "codex:na", To: "codex:nb", Text: "Anew", Ask: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := res.Message; v.Depth != 0 || v.Rounds != 0 || v.Root != v.ID {
+		t.Fatalf("a user's turn: %+v", v)
 	}
 }
 
