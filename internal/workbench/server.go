@@ -320,7 +320,10 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		data, err = fs.ReadFile(s.Assets, "index.html")
+		// Any other address is the page's own (a session's, an assistant's;
+		// ADR 0034), which finds what it names or says it is not there.
+		path = "index.html"
+		data, err = fs.ReadFile(s.Assets, path)
 	}
 	if err != nil {
 		http.Error(w, "Build the web frontend first", 503)

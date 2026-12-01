@@ -7291,3 +7291,18 @@ span.heartbeat.compact {
   font-size: inherit;
   padding: 0 2px;
 }
+
+/* An address whose session or assistant is not here (NotFound.tsx). */
+.empty-conversation.not-found .not-found-code {
+  font-size: 64px;
+  line-height: 1;
+  letter-spacing: -3px;
+  font-weight: 300;
+  color: var(--muted-foreground);
+  margin: 0;
+}
+.empty-conversation.not-found h1 {
+  font-size: 26px;
+  letter-spacing: -0.8px;
+  margin: 12px 0 8px;
+}

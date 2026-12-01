@@ -37,3 +37,4 @@ Decisions that shape how the workbench behaves, why, and what they cost. Each re
 | [0031](0031-assistants-install-from-catalogs.md) | Assistants install from catalogs; an assistant's definition and its owner's data are apart | accepted; amends 0010, 0013 and 0015; extends 0016 |
 | [0032](0032-agents-ask-and-reply.md) | Agents ask and answer each other; "%" sends a message elsewhere | accepted; supersedes part of 0019; amends 0012 |
 | [0033](0033-forks-and-sessions-held-elsewhere.md) | Forks run in their own engine; a session held elsewhere can be ended there | accepted |
+| [0034](0034-addresses-for-sessions-and-assistants.md) | Sessions and assistants have their own address | accepted |

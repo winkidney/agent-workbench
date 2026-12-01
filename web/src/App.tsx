@@ -106,6 +106,14 @@ import { IMPLEMENT_PLAN, freshPlanMessage } from "./transcript/plans";
 import type { Options } from "./agentOptions";
 import { useTranscript, type ExternalUpdate } from "./transcript/useTranscript";
 import { RecordMissing } from "./transcript/RecordMissing";
+import { NotFound } from "./NotFound";
+import {
+  homeSession,
+  parseRoute,
+  routePath,
+  screenRoute,
+  type Route,
+} from "./lib/route";
 import {
   EnvContext,
   isMedia,
@@ -215,6 +223,13 @@ export default function App() {
     [error, setError] = useState(""),
     [sessions, setSessions] = useState<Session[]>([]),
     [active, setActive] = useState(""),
+    // An address whose session or assistant is not here (ADR 0034).
+    [notFound, setNotFound] = useState<{
+      route: Route;
+      reason?: string;
+    } | null>(null),
+    // The page's address was read: from then on it follows the screen.
+    [routed, setRouted] = useState(false),
     [busy, setBusy] = useState(false),
     // A new session, or a new message for an assistant (lib/assistants.ts).
     [composing, setComposing] = useState<{
@@ -258,6 +273,14 @@ export default function App() {
   }, [paired]);
   const selected = useRef(active);
   selected.current = active;
+  // How the next change of screen goes into the address: the user going
+  // somewhere adds to the history (Back returns), anything else replaces.
+  const navigating = useRef<"push" | "replace">("replace");
+  // The address last written.
+  const shownPath = useRef(location.pathname);
+  // Counts the user's moves: an address's assistant that opens after the
+  // user went elsewhere is not shown.
+  const routeSeq = useRef(0);
   const streamCursor = useRef(0);
   // The session list this page has, as the workbench names it: polls get
   // only what changed since (sessionlist.go).
@@ -382,6 +405,8 @@ export default function App() {
       setSessions([]);
       listToken.current = "";
       setActive("");
+      setNotFound(null);
+      setRouted(false);
       setEntries([]);
       setPreviews([]);
       setComposing(null);
@@ -410,7 +435,7 @@ export default function App() {
         listToken.current = "";
         const list = (await loadSessions()).changed ?? [];
         setPaired(true);
-        if (list.length) setActive(list[0].id);
+        await applyRoute(list);
         void api<string[]>("workspaces").then(setWorkspaces).catch(catchError);
       } else setPaired(false);
     } catch (e) {
@@ -701,6 +726,12 @@ export default function App() {
   const selectSession = (id: string) => {
     // A file being edited in the preview panel goes with the session.
     if (id !== selected.current && !mayLeave()) return;
+    routeSeq.current++;
+    // Pushed only for a change of screen: a flag left set would make the
+    // next change nobody asked for an entry of its own.
+    if (id !== selected.current || composing || notFound)
+      navigating.current = "push";
+    setNotFound(null);
     setComposing(null);
     setActive(id);
     // On narrow screens the sidebar overlays the conversation.
@@ -877,24 +908,109 @@ export default function App() {
     };
   });
   // An assistant opens on its ongoing topic, or on a new message for it.
+  const openAssistantNow = (
+    dir: string,
+    how: "push" | "replace" = "push",
+    list = sessions,
+  ) => {
+    const seq = ++routeSeq.current;
+    return api<Opened>(
+      `assistants/${encodeURIComponent(dir)}/open`,
+      "POST",
+    ).then((o) => {
+      if (seq !== routeSeq.current) return;
+      if (o.session) {
+        selectSession(o.session);
+        if (how === "replace") navigating.current = "replace";
+      } else {
+        navigating.current = how;
+        setNotFound(null);
+        const prev = o.previous && list.find((x) => x.id === o.previous);
+        setComposing({
+          assistant: o.assistant,
+          continues: prev ? displayTitle(prev, sidebarPrefs.prefs) : undefined,
+        });
+      }
+      if (innerWidth <= 850) setLeft(false);
+    });
+  };
   const openAssistant = (dir: string) =>
-    void api<Opened>(`assistants/${dir}/open`, "POST")
-      .then((o) => {
-        if (o.session) {
-          setComposing(null);
-          selectSession(o.session);
-        } else {
-          const prev = o.previous && sessions.find((x) => x.id === o.previous);
-          setComposing({
-            assistant: o.assistant,
-            continues: prev
-              ? displayTitle(prev, sidebarPrefs.prefs)
-              : undefined,
-          });
-        }
-        if (innerWidth <= 850) setLeft(false);
-      })
-      .catch(catchError);
+    void openAssistantNow(dir).catch(catchError);
+  // What an address shows (ADR 0034): on loading the page, and on Back and
+  // Forward. Home is the first session when the page loads, and the new
+  // session page it stood for when returned to.
+  const showRoute = async (r: Route, list: Session[], loading: boolean) => {
+    if (r.kind !== "assistant") routeSeq.current++;
+    navigating.current = "replace";
+    // Nothing else stays open behind it (the header, the files panel).
+    const missing = (reason?: string) => {
+      setActive("");
+      setComposing(null);
+      setNotFound({ route: r, reason });
+    };
+    if (r.kind === "home") {
+      setNotFound(null);
+      if (loading) {
+        setActive(homeSession(list));
+      } else
+        setComposing({
+          cwd: (history.state as { cwd?: string } | null)?.cwd,
+        });
+    } else if (r.kind === "session") {
+      if (list.some((s) => s.id === r.id)) {
+        setNotFound(null);
+        setComposing(null);
+        setActive(r.id);
+      } else missing();
+    } else if (r.kind === "assistant") {
+      const seq = routeSeq.current + 1;
+      await openAssistantNow(r.dir, "replace", list).catch((e) => {
+        if (seq !== routeSeq.current) return;
+        // No answer (the network): said as any failed call is.
+        if (e instanceof TypeError) return catchError(e);
+        // The workbench's reason, unless it only says "not found" again.
+        const why = (e instanceof Error ? e.message : String(e)).trim();
+        missing(/not found/i.test(why) ? undefined : why);
+      });
+    } else missing();
+  };
+  const applyRoute = async (list: Session[]) => {
+    try {
+      await showRoute(parseRoute(location.pathname), list, true);
+    } finally {
+      setRouted(true);
+    }
+  };
+  useEffect(() => {
+    const moved = () => {
+      const r = parseRoute(location.pathname);
+      // An unsaved edit in the preview panel keeps the page where it was.
+      if (location.pathname !== shownPath.current && !mayLeave()) {
+        history.pushState(null, "", shownPath.current);
+        return;
+      }
+      void showRoute(r, sessions, false);
+    };
+    window.addEventListener("popstate", moved);
+    return () => window.removeEventListener("popstate", moved);
+  });
+  // A session not found when its address was opened may show up later (an
+  // outside session the workbench has just found): it opens then.
+  useEffect(() => {
+    const r = notFound?.route;
+    if (r?.kind !== "session" || !sessions.some((s) => s.id === r.id)) return;
+    navigating.current = "replace";
+    setNotFound(null);
+    setComposing(null);
+    setActive(r.id);
+  }, [sessions, notFound]);
+  const goHome = () => {
+    routeSeq.current++;
+    navigating.current = "push";
+    setNotFound(null);
+    setComposing(null);
+    setActive(homeSession(sessions));
+  };
   // The continuous assistant whose ongoing topic is the open session.
   const topicOf = current
     ? assistantOf(assistantList.assistants, current.cwd)
@@ -903,6 +1019,25 @@ export default function App() {
     topicOf?.sessions === "continuous" && topicOf.current === current?.id
       ? topicOf
       : undefined;
+  // The address follows the screen; one not found stays as it was.
+  useEffect(() => {
+    if (!routed) return;
+    if (notFound) {
+      shownPath.current = location.pathname;
+      return;
+    }
+    const path = routePath(
+      screenRoute({ active, composing, ongoingDir: ongoing?.dir }),
+    );
+    const how = navigating.current;
+    navigating.current = "replace";
+    shownPath.current = path;
+    if (path === location.pathname) return;
+    // The new session page keeps its folder for Back and Forward.
+    const state = composing?.cwd ? { cwd: composing.cwd } : null;
+    if (how === "push") history.pushState(state, "", path);
+    else history.replaceState(state, "", path);
+  }, [routed, notFound, active, composing, ongoing?.dir]);
   // A continuous assistant's conversation that is getting long: offer a
   // fresh one (a new topic; ADR 0010), which also happens on its own each
   // morning and at 60% of the context.
@@ -959,6 +1094,9 @@ export default function App() {
       : undefined;
   // New sessions start inline in the conversation area, like a new chat.
   const openNewSession = (dir?: string) => {
+    routeSeq.current++;
+    navigating.current = "push";
+    setNotFound(null);
     setComposing({ cwd: dir });
     if (innerWidth <= 850) setLeft(false);
   };
@@ -1119,6 +1257,8 @@ export default function App() {
       if (res?.session && res.session !== current.id) {
         setSending(null);
         selectSession(res.session);
+        // The same conversation under its own id: no new history entry.
+        navigating.current = "replace";
       }
     } catch (e) {
       // Not sent: its text goes back to the composer.
@@ -1414,8 +1554,9 @@ export default function App() {
               api("login", "POST", { code })
                 .then(() => {
                   setCode("");
-                  setPaired(true);
-                  void refresh().catch(catchError);
+                  // As on loading: the list, then what the address shows;
+                  // then the rest a full read brings (previews).
+                  void bootstrap().then(() => refresh().catch(catchError));
                 })
                 .catch(catchError);
             }}
@@ -1544,11 +1685,13 @@ export default function App() {
             </Button>
             <div className="conversation-title" title={current?.cwd}>
               <h2>
-                {current && !composing
-                  ? displayTitle(current, sidebarPrefs.prefs)
-                  : composing?.assistant
-                    ? composing.assistant.name
-                    : "New session"}
+                {notFound
+                  ? "Not found"
+                  : current && !composing
+                    ? displayTitle(current, sidebarPrefs.prefs)
+                    : composing?.assistant
+                      ? composing.assistant.name
+                      : "New session"}
               </h2>
               {current && !composing && (
                 <>
@@ -1856,7 +1999,13 @@ export default function App() {
               </button>
             </div>
           )}
-          {current && !composing ? (
+          {notFound ? (
+            <NotFound
+              route={notFound.route}
+              reason={notFound.reason}
+              onHome={goHome}
+            />
+          ) : current && !composing ? (
             <>
               {transcript.loading || transcript.state.keys.length ? (
                 <EnvContext.Provider value={env}>

@@ -195,3 +195,19 @@ func TestBuiltAssetsAreKeptByTheBrowser(t *testing.T) {
 		}
 	}
 }
+
+// A session's or an assistant's address (ADR 0034), or any other, is the
+// page, as HTML; a missing asset is still not found.
+func TestPageAddressesServeThePage(t *testing.T) {
+	m, _ := fixture(t)
+	s := NewServer(m, fstest.MapFS{"index.html": {Data: []byte("<!doctype html>app")}}, "agent.localhost:17880", "")
+	for _, path := range []string{"/session/codex:01a2-ff", "/session/claude%3Ax", "/assistant/main", "/nowhere"} {
+		w := request(t, s, s.Host, "GET", path, "", nil)
+		if w.Code != 200 || w.Body.String() != "<!doctype html>app" || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+			t.Fatalf("%s: %d %q %q", path, w.Code, w.Header().Get("Content-Type"), w.Body.String())
+		}
+	}
+	if w := request(t, s, s.Host, "GET", "/assets/gone-000000.js", "", nil); w.Code != 404 {
+		t.Fatalf("a missing asset: %d", w.Code)
+	}
+}
