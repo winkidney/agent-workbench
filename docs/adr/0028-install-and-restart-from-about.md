@@ -10,7 +10,8 @@
 ## Decision
 
 1. **`agent-workbench update` installs the newest release.**
-   - It reads the newest release from GitHub, as Check for updates does.
+   - It reads the newest release from GitHub, as Check for updates does. Given `--to` (as the About tab does, having just found it newest), it takes that release without asking again.
+   - GitHub's API answers 60 times an hour for each network address without sign-in, and a network shared by many uses that up (it answers 403 or 429). When the API does not answer, the check reads the tag from where `github.com/…/releases/latest` redirects, and the files are at `releases/download/<tag>/<name>`; neither counts against that limit. After a refusal for the limit, the API is not asked again until GitHub says it resets (v0.7.42).
    - It downloads this platform's archive and `checksums.txt` from that release (at most 200 MB) and checks the archive's SHA-256. On a mismatch it stops, having changed nothing.
    - It takes only the program (and on Windows its windowless twin) from the archive's top level, and checks the program prints the version it should.
    - It keeps the program in use beside it (`agent-workbench.previous`) and runs the new program's `install` for the same instance (data directory, name, address, and the variables the service was given). `install` stops the workbench, replaces the program and starts it again, as an upgrade by hand does.

@@ -16,6 +16,10 @@ func feed(t *testing.T, m *Manager, r *runtime, raw string) {
 }
 
 func TestProgressFollowsClaudeThinkingWithoutText(t *testing.T) {
+	// Without a process, Telemetry looks the session up among the
+	// agents' own histories: an empty home keeps that from taking longer
+	// than the five seconds the live speed counts.
+	t.Setenv("HOME", t.TempDir())
 	m, _ := fixture(t)
 	s, _ := m.Create("claude", t.TempDir(), "p")
 	r := m.sessions[s.ID]

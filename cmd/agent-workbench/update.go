@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
@@ -32,6 +33,9 @@ import (
 // and starts the new one. When the new one does not start, the previous
 // program, kept beside it, is installed again. Each step is written to
 // update.json, which the About tab reads, and to update.log.
+
+// releaseTag is what a release's tag looks like: v0.7.42, v1.0.0-rc.1.
+var releaseTag = regexp.MustCompile(`^v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`)
 
 // The largest archive it downloads.
 const updateMaxBytes = 200 << 20
@@ -87,7 +91,14 @@ func download(ctx context.Context, url string, limit int64, w io.Writer) (string
 		return "", err
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 {
+	switch {
+	case res.StatusCode == 404:
+		return "", fmt.Errorf("%s: %s (the release has no such file)", path.Base(url), res.Status)
+	case res.StatusCode == 403:
+		// Downloads do not count against GitHub's API limit: a proxy or
+		// the network is the likelier cause.
+		return "", fmt.Errorf("%s: %s (a proxy or this network may block downloads from GitHub)", path.Base(url), res.Status)
+	case res.StatusCode != 200:
 		return "", fmt.Errorf("%s: %s", path.Base(url), res.Status)
 	}
 	h := sha256.New()
@@ -270,30 +281,29 @@ func update(c config, to string) error {
 	if c.program != "" && !same(c.program, target) {
 		return fail(fmt.Errorf("the workbench runs %s, not the installed %s: run `agent-workbench install` with the program you want, then update", c.program, target))
 	}
-	release, err := workbench.NewestRelease()
-	if err != nil {
-		return fail(fmt.Errorf("could not check for updates: %w", err))
-	}
+	// --to names the release: the About tab passes the one it has just
+	// found newest, and asking GitHub again would spend its limit
+	// (NewestRelease). The checksums and the version check below vouch
+	// for what is downloaded.
+	release := workbench.Release{Tag: "v" + strings.TrimPrefix(strings.TrimSpace(to), "v")}
 	if to == "" {
-		to = release.Tag
+		release, err = workbench.NewestRelease()
+		if err != nil {
+			return fail(fmt.Errorf("could not check for updates: %w", err))
+		}
 	}
+	// The tag names a folder and files below: a release's tag only.
+	if !releaseTag.MatchString(release.Tag) {
+		return fail(fmt.Errorf("%q is not a release (vX.Y.Z)", release.Tag))
+	}
+	to = release.Tag
 	st.To = to
-	if !workbench.SameVersion(release.Tag, to) {
-		return fail(fmt.Errorf("the newest release is %s, not %s", release.Tag, to))
-	}
 	if !workbench.NewerVersion(version, to) {
 		say("%s is already the newest release", version)
 		report("done", nil)
 		return nil
 	}
-	urls := map[string]string{}
-	for _, a := range release.Assets {
-		urls[a.Name] = a.URL
-	}
 	name := assetName(to, runtime.GOOS, runtime.GOARCH)
-	if urls[name] == "" || urls["checksums.txt"] == "" {
-		return fail(fmt.Errorf("release %s has no %s or checksums.txt", to, name))
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	report("downloading", nil)
@@ -303,7 +313,7 @@ func update(c config, to string) error {
 		return fail(err)
 	}
 	var sums bytes.Buffer
-	if _, err := download(ctx, urls["checksums.txt"], 1<<20, &sums); err != nil {
+	if _, err := download(ctx, release.AssetURL("checksums.txt"), 1<<20, &sums); err != nil {
 		return fail(err)
 	}
 	archive := filepath.Join(dir, name)
@@ -311,7 +321,7 @@ func update(c config, to string) error {
 	if err != nil {
 		return fail(err)
 	}
-	got, err := download(ctx, urls[name], updateMaxBytes, f)
+	got, err := download(ctx, release.AssetURL(name), updateMaxBytes, f)
 	f.Close()
 	if err != nil {
 		return fail(err)

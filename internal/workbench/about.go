@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -193,12 +195,24 @@ func (s *Server) signOutOthersLocked(r *http.Request) int {
 // releasesURL is where "Check for updates" looks; a variable for tests.
 var releasesURL = "https://api.github.com/repos/winkidney/agent-workbench/releases/latest"
 
+// GitHub answers its API 60 times an hour for each network address without
+// sign-in, which a network shared by many uses up. The release page does
+// not count against that: latestPageURL redirects to the newest release's
+// page, and its files are at releaseDownloadBase/<tag>/<name>. Variables
+// for tests.
+var (
+	latestPageURL       = "https://github.com/winkidney/agent-workbench/releases/latest"
+	releaseDownloadBase = "https://github.com/winkidney/agent-workbench/releases/download"
+)
+
 // latestRelease remembers the last answer for ten minutes: the check runs
-// only when asked, and GitHub limits unauthenticated requests.
+// only when asked, and GitHub limits unauthenticated requests. apiUntil is
+// when GitHub said its API answers this network again.
 var latestRelease struct {
 	sync.Mutex
-	at time.Time
-	v  Release
+	at       time.Time
+	v        Release
+	apiUntil time.Time
 }
 
 // Release is a published release: its tag, its page and its files.
@@ -214,38 +228,133 @@ type ReleaseAsset struct {
 	Size int64  `json:"size"`
 }
 
+// AssetURL is where the release's file name is downloaded: as the API
+// listed it, or at its fixed address when the release page told the tag.
+func (r Release) AssetURL(name string) string {
+	for _, a := range r.Assets {
+		if a.Name == name && a.URL != "" {
+			return a.URL
+		}
+	}
+	return releaseDownloadBase + "/" + r.Tag + "/" + name
+}
+
 // LatestRelease is the newest published release (its tag and page).
 func LatestRelease() (tag, link string, err error) {
 	v, err := NewestRelease()
 	return v.Tag, v.Link, err
 }
 
-// NewestRelease is the newest published release with its files. The
-// request carries nothing about this machine or its user.
+// NewestRelease is the newest published release with its files: from
+// GitHub's API, or from the release page when the API does not answer. The
+// requests carry nothing about this machine or its user.
 func NewestRelease() (Release, error) {
 	latestRelease.Lock()
 	defer latestRelease.Unlock()
 	if latestRelease.v.Tag != "" && time.Since(latestRelease.at) < 10*time.Minute {
 		return latestRelease.v, nil
 	}
+	var apiErr error
+	if until := latestRelease.apiUntil; time.Now().Before(until) {
+		apiErr = errors.New(apiLimited(until))
+	} else {
+		v, until, err := releaseFromAPI()
+		if err == nil {
+			latestRelease.at, latestRelease.v = time.Now(), v
+			return v, nil
+		}
+		latestRelease.apiUntil, apiErr = until, err
+	}
+	v, err := releaseFromPage()
+	if err != nil {
+		return Release{}, fmt.Errorf("%v; the release page: %v", apiErr, err)
+	}
+	latestRelease.at, latestRelease.v = time.Now(), v
+	return v, nil
+}
+
+func apiLimited(until time.Time) string {
+	return "GitHub's limit of requests without sign-in from this network is used up until " + until.Local().Format("15:04")
+}
+
+// releaseFromAPI asks GitHub's API; when it says its limit is used up,
+// until is when it answers again.
+func releaseFromAPI() (v Release, until time.Time, err error) {
 	req, _ := http.NewRequest("GET", releasesURL, nil)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "agent-workbench")
 	client := http.Client{Timeout: 8 * time.Second}
 	res, err := client.Do(req)
 	if err != nil {
-		return Release{}, err
+		return v, until, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
+		var body struct {
+			Message string `json:"message"`
+		}
+		_ = json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&body)
+		if until = limitedUntil(res); !until.IsZero() {
+			return v, until, errors.New(apiLimited(until))
+		}
+		if body.Message != "" {
+			return v, until, fmt.Errorf("GitHub answered %s: %s", res.Status, body.Message)
+		}
+		return v, until, fmt.Errorf("GitHub answered %s", res.Status)
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&v); err != nil || v.Tag == "" {
+		return Release{}, until, errors.New("unreadable release information")
+	}
+	return v, until, nil
+}
+
+// limitedUntil is when GitHub's API answers again, if res says its limit
+// is used up (403 or 429 with no requests left, or Retry-After).
+func limitedUntil(res *http.Response) time.Time {
+	if res.StatusCode != 403 && res.StatusCode != 429 {
+		return time.Time{}
+	}
+	if s, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && s > 0 {
+		return time.Now().Add(time.Duration(s) * time.Second)
+	}
+	if res.Header.Get("X-RateLimit-Remaining") != "0" {
+		return time.Time{}
+	}
+	// The limit is per hour: a reset further off is this machine's clock
+	// running behind GitHub's.
+	hour := time.Now().Add(time.Hour)
+	if t, err := strconv.ParseInt(res.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil && time.Unix(t, 0).After(time.Now()) && time.Unix(t, 0).Before(hour) {
+		return time.Unix(t, 0)
+	}
+	return hour
+}
+
+// releaseFromPage reads the newest release's tag from where the release
+// page redirects: .../releases/tag/<tag>.
+func releaseFromPage() (Release, error) {
+	req, _ := http.NewRequest("GET", latestPageURL, nil)
+	req.Header.Set("User-Agent", "agent-workbench")
+	client := http.Client{
+		Timeout:       8 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return Release{}, err
+	}
+	res.Body.Close()
+	if res.StatusCode < 300 || res.StatusCode > 399 {
 		return Release{}, fmt.Errorf("GitHub answered %s", res.Status)
 	}
-	var v Release
-	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&v); err != nil || v.Tag == "" {
-		return Release{}, errors.New("unreadable release information")
+	link, err := res.Location()
+	if err != nil {
+		return Release{}, errors.New("GitHub did not say where the newest release is")
 	}
-	latestRelease.at, latestRelease.v = time.Now(), v
-	return v, nil
+	_, tag, ok := strings.Cut(link.Path, "/releases/tag/")
+	if tag, _ = url.PathUnescape(tag); !ok || tag == "" || strings.Contains(tag, "/") {
+		return Release{}, fmt.Errorf("GitHub sent %s, not a release", link)
+	}
+	return Release{Tag: tag, Link: link.String()}, nil
 }
 
 func forgetRelease() {
@@ -259,5 +368,13 @@ func forgetRelease() {
 func SetReleasesURL(u string) {
 	latestRelease.Lock()
 	defer latestRelease.Unlock()
-	releasesURL, latestRelease.v = u, Release{}
+	releasesURL, latestRelease.v, latestRelease.apiUntil = u, Release{}, time.Time{}
+}
+
+// SetReleasePages points the release page and its downloads elsewhere
+// (tests).
+func SetReleasePages(page, downloads string) {
+	latestRelease.Lock()
+	defer latestRelease.Unlock()
+	latestPageURL, releaseDownloadBase, latestRelease.v = page, downloads, Release{}
 }

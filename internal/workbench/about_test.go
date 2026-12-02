@@ -6,9 +6,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 )
 
 func TestAboutReportsAgentsAndAsksForVersionsOnce(t *testing.T) {
@@ -154,6 +156,104 @@ func TestLatestReleaseIsAskedOnlyWhenNeeded(t *testing.T) {
 	}
 	if asked != 1 {
 		t.Fatalf("asked GitHub %d times", asked)
+	}
+}
+
+// releasePages: a stand-in GitHub whose API answers with api, and whose
+// release page redirects to v9.9.9.
+func releasePages(t *testing.T, api http.HandlerFunc) (apiAsked, pageAsked *int) {
+	t.Helper()
+	var a, p int
+	gh := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("User-Agent") != "agent-workbench" || r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
+			t.Errorf("request carries %v", r.Header)
+		}
+		switch r.URL.Path {
+		case "/api":
+			a++
+			api(w, r)
+		case "/page":
+			p++
+			http.Redirect(w, r, "https://github.com/o/r/releases/tag/v9.9.9", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(gh.Close)
+	oldAPI, oldPage, oldDownloads := releasesURL, latestPageURL, releaseDownloadBase
+	SetReleasesURL(gh.URL + "/api")
+	SetReleasePages(gh.URL+"/page", "https://example.com/dl")
+	t.Cleanup(func() { SetReleasesURL(oldAPI); SetReleasePages(oldPage, oldDownloads) })
+	return &a, &p
+}
+
+func TestTheReleasePageAnswersWhenTheAPILimitIsUsedUp(t *testing.T) {
+	reset := time.Now().Add(30 * time.Minute)
+	apiAsked, pageAsked := releasePages(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
+		w.WriteHeader(403)
+		w.Write([]byte(`{"message":"API rate limit exceeded for 203.0.113.9."}`))
+	})
+	for i := 0; i < 2; i++ {
+		forgetRelease()
+		v, err := NewestRelease()
+		if err != nil || v.Tag != "v9.9.9" || v.Link != "https://github.com/o/r/releases/tag/v9.9.9" {
+			t.Fatalf("release %+v, %v", v, err)
+		}
+		if got := v.AssetURL("checksums.txt"); got != "https://example.com/dl/v9.9.9/checksums.txt" {
+			t.Fatalf("asset %s", got)
+		}
+	}
+	// Until the limit resets, the API is not asked again.
+	if *apiAsked != 1 || *pageAsked != 2 {
+		t.Fatalf("API asked %d times, page %d", *apiAsked, *pageAsked)
+	}
+}
+
+func TestTheReleasePageAnswersWhenTheAPIDoesNot(t *testing.T) {
+	apiAsked, _ := releasePages(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(502)
+	})
+	for i := 0; i < 2; i++ {
+		forgetRelease()
+		if v, err := NewestRelease(); err != nil || v.Tag != "v9.9.9" {
+			t.Fatalf("release %+v, %v", v, err)
+		}
+	}
+	// Not a limit: the API is asked first again.
+	if *apiAsked != 2 {
+		t.Fatalf("API asked %d times", *apiAsked)
+	}
+}
+
+func TestAFailedCheckSaysWhy(t *testing.T) {
+	reset := time.Now().Add(30 * time.Minute)
+	releasePages(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(reset.Unix(), 10))
+		w.WriteHeader(403)
+	})
+	SetReleasePages(latestPageURL+"-gone", releaseDownloadBase)
+	_, err := NewestRelease()
+	if err == nil || !strings.Contains(err.Error(), "used up until "+reset.Local().Format("15:04")) || !strings.Contains(err.Error(), "the release page: GitHub answered 404") {
+		t.Fatalf("err %v", err)
+	}
+	// Another refusal that is not the limit gives GitHub's reason.
+	releasePages(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(403)
+		w.Write([]byte(`{"message":"Repository access blocked"}`))
+	})
+	SetReleasePages(latestPageURL+"-gone", releaseDownloadBase)
+	if _, err := NewestRelease(); err == nil || !strings.Contains(err.Error(), "403 Forbidden: Repository access blocked") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestAssetsAreWhereTheAPISaysOrAtTheirFixedAddress(t *testing.T) {
+	r := Release{Tag: "v1.2.3", Assets: []ReleaseAsset{{Name: "a.zip", URL: "https://x/a.zip"}}}
+	if r.AssetURL("a.zip") != "https://x/a.zip" || r.AssetURL("checksums.txt") != releaseDownloadBase+"/v1.2.3/checksums.txt" {
+		t.Fatal(r.AssetURL("a.zip"), r.AssetURL("checksums.txt"))
 	}
 }
 

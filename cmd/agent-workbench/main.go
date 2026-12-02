@@ -38,7 +38,8 @@ Commands:
               workbench at login, and start it now (also upgrades)
   uninstall   remove the login start (--purge also deletes data)
   update      install the newest release over this one and restart it
-              (checked against the release's checksums; --to vX.Y.Z)
+              (checked against the release's checksums; --to vX.Y.Z
+              installs that release)
   serve       run in the foreground
   doctor      check the agents and the platform
   version     print the version
