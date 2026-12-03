@@ -25,7 +25,9 @@ export function checkAccess(r: Response, path: string) {
   }
 }
 
-// JSON API helper.
+// JSON API helper. An answer without a body (204, as POST
+// routines/{id}/seen gives) is undefined: r.json() would throw the
+// browser's JSON parse error for it.
 export async function api<T>(
   path: string,
   method = "GET",
@@ -38,7 +40,8 @@ export async function api<T>(
   });
   checkAccess(r, path);
   if (!r.ok) throw new Error(await r.text());
-  return r.json();
+  const text = await r.text();
+  return (text ? JSON.parse(text) : undefined) as T;
 }
 
 // Where a file or folder a session wrote downloads from: a file as it is,

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { refusal } from "./api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api, refusal } from "./api";
 
 describe("refusal", () => {
   it("reloads for the server's own pages to other devices", () => {
@@ -19,5 +19,28 @@ describe("refusal", () => {
     expect(refusal(403, new Headers())).toBeUndefined();
     expect(refusal(500, new Headers())).toBeUndefined();
     expect(refusal(200, new Headers())).toBeUndefined();
+  });
+});
+
+describe("api", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const answer = (body: string | null, status = 200) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(body, { status })),
+    );
+  it("reads JSON", async () => {
+    answer('{"ok":true}');
+    expect(await api("x")).toEqual({ ok: true });
+  });
+  // POST routines/{id}/seen answers 204: r.json() threw the browser's
+  // JSON parse error, shown on the assistant's card.
+  it("takes an answer without a body", async () => {
+    answer(null, 204);
+    expect(await api("routines/r/seen", "POST")).toBeUndefined();
+  });
+  it("throws the server's error text", async () => {
+    answer("routine not found", 400);
+    await expect(api("x")).rejects.toThrow("routine not found");
   });
 });
