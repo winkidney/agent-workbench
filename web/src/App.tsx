@@ -2312,6 +2312,9 @@ export default function App() {
                         )
                       }
                       onReveal={(e) => env.reveal(e.path)}
+                      onDownload={(e) =>
+                        void download(active, e.path).catch(catchError)
+                      }
                       onOpen={(e) => {
                         if (e.directory) return goTo(e.path);
                         // Images and videos of this folder form one gallery.

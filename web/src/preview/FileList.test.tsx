@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { FileList, type Entry } from "./FileList";
+import { FileList, FileMenu, type Entry } from "./FileList";
+
+// The menu is drawn in place for the static render.
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<typeof import("react-dom")>()),
+  createPortal: (node: unknown) => node,
+}));
 
 const entries: Entry[] = [
   { name: "dist", path: "dist", directory: true, size: 0 },
@@ -19,6 +25,7 @@ const render = (located?: string) =>
       onRefresh={() => {}}
       onOpen={() => {}}
       onReveal={() => {}}
+      onDownload={() => {}}
     />,
   );
 
@@ -31,5 +38,33 @@ describe("the panel's file list", () => {
   });
   it("offers each entry a menu", () => {
     expect(render().match(/aria-haspopup="menu"/g)).toHaveLength(2);
+  });
+});
+
+describe("an entry's menu", () => {
+  // Where the portal would go; the static render draws it in place.
+  beforeEach(() => vi.stubGlobal("document", { body: null }));
+  afterEach(() => vi.unstubAllGlobals());
+  const menu = (here?: boolean) =>
+    renderToStaticMarkup(
+      <FileMenu
+        x={0}
+        y={0}
+        here={here}
+        name="app.zip"
+        onReveal={() => {}}
+        onDownload={() => {}}
+        onClose={() => {}}
+      />,
+    );
+  it("downloads, and shows it in the file manager on this computer", () => {
+    const html = menu(true);
+    expect(html).toContain("<span>Download</span>");
+    expect(html).toContain("<span>Open in system file manager</span>");
+  });
+  it("only downloads away from it", () => {
+    const html = menu(false);
+    expect(html).toContain("<span>Download</span>");
+    expect(html).not.toContain("file manager");
   });
 });

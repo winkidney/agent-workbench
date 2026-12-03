@@ -137,6 +137,7 @@ Permission requests appear as cards in the conversation: **1** allow, **2** allo
   - **Reload.** When a turn ends and the agent changed the file shown, the toolbar offers **Updated · Reload**; nothing reloads while you read.
   - **Expand** lays the preview over the conversation (Esc or the button returns), and **Full screen** fills the screen.
   - **Open in a new tab**, for files anywhere, and for dev servers in a browser on the workbench computer.
+  - **Download** (the arrow), for a file tab: the file as it is on disk, whatever the tab shows of it.
   - **Edit**, for a text file up to 1 MB (Markdown, JSON, source code, and HTML or SVG, whose source it opens), turns the tab into a plain text editor:
     - **Save** (Ctrl+S, or ⌘S on a Mac) writes the file in place: its permissions and its line ends (LF or CRLF) stay, and no file is ever created. The editor stays open; **Done** returns to the preview, loaded again as saved.
     - **Keys:** Tab and Shift+Tab indent and outdent the selected lines (or insert an indent at the caret), using the file's own indentation, a tab or its spaces. Enter keeps the line's indentation, and Ctrl+Z undoes. Esc only leaves the text box (it doesn't stop the agent's turn), so Tab then moves on.
@@ -145,8 +146,8 @@ Permission requests appear as cards in the conversation: **1** allow, **2** allo
     - **Status line:** the line and column, the line ends, the size, and **Wrap** (remembered per browser).
     - **Memory:** the text is held only while the editor is open.
 - **Panel width.** The panel keeps one width for the file list and another for previews; a preview first opens at half the window. Drag the edge to change either.
-- **The file manager.** Right-click an entry in the **Files** tab (long-press on a touch screen, or the context-menu key / Shift+F10) and choose **Open in system file manager** to reveal the file or folder in the desktop file manager, in a browser on the computer running the workbench.
-- **Download, on other devices.** Away from the workbench computer (another device, or a tunnel), a window in its file manager would open where nobody sees it. So there the same menu offers **Download** instead (and so does the media viewer):
+- **An entry's menu.** Right-click an entry in the **Files** tab (long-press on a touch screen, or the context-menu key / Shift+F10) for **Download** and, in a browser on the computer running the workbench, **Open in system file manager**, which reveals the file or folder in the desktop file manager.
+- **Download.** Away from the workbench computer (another device, or a tunnel), a window in its file manager would open where nobody sees it, so there the menu offers **Download** alone, and the media viewer's button downloads too. A download is:
   - a file as it is, with resumable downloads;
   - a folder as a `.zip`, made as it is sent, so nothing waits for it to be packed. Symbolic links inside it are left out.
 

@@ -15,8 +15,8 @@ const HOLD_SLOP = 8;
 
 // The preview panel's file list: one folder of the session's directory.
 // An entry shown from a link (located) is marked and scrolled to; each
-// entry's menu (right click, long press, the context-menu key) shows it in
-// the file manager, or downloads it away from the workbench computer.
+// entry's menu (right click, long press, the context-menu key) downloads it
+// and, on the workbench computer, shows it in the file manager.
 export function FileList({
   path,
   entries,
@@ -28,6 +28,7 @@ export function FileList({
   onRefresh,
   onOpen,
   onReveal,
+  onDownload,
 }: {
   path: string;
   entries: Entry[];
@@ -40,6 +41,7 @@ export function FileList({
   onRefresh: () => void;
   onOpen: (e: Entry) => void;
   onReveal: (e: Entry) => void;
+  onDownload: (e: Entry) => void;
 }) {
   const list = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ entry: Entry; x: number; y: number }>();
@@ -164,6 +166,10 @@ export function FileList({
             setMenu(undefined);
             onReveal(menu.entry);
           }}
+          onDownload={() => {
+            setMenu(undefined);
+            onDownload(menu.entry);
+          }}
           onClose={() => setMenu(undefined)}
         />
       )}
@@ -180,6 +186,7 @@ export function FileMenu({
   here,
   name,
   onReveal,
+  onDownload,
   onClose,
 }: {
   x: number;
@@ -187,6 +194,7 @@ export function FileMenu({
   here?: boolean;
   name: string;
   onReveal: () => void;
+  onDownload: () => void;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -223,8 +231,8 @@ export function FileMenu({
       window.removeEventListener("resize", away);
     };
   }, []);
-  // Away from the workbench computer, paths download (Show in Files cannot
-  // open there).
+  // Away from the workbench computer the file manager cannot open (its
+  // window would be on a desktop nobody there sees): Download only.
   const away = here === false;
   return createPortal(
     <div
@@ -234,10 +242,16 @@ export function FileMenu({
       aria-label={`${name} actions`}
       style={{ top: pos.top, left: pos.left, width: MENU_WIDTH }}
     >
-      <button type="button" role="menuitem" onClick={onReveal}>
-        {away ? <Download size={14} /> : <FolderOpen size={14} />}
-        <span>{away ? "Download" : "Open in system file manager"}</span>
+      <button type="button" role="menuitem" onClick={onDownload}>
+        <Download size={14} />
+        <span>Download</span>
       </button>
+      {!away && (
+        <button type="button" role="menuitem" onClick={onReveal}>
+          <FolderOpen size={14} />
+          <span>Open in system file manager</span>
+        </button>
+      )}
     </div>,
     document.body,
   );

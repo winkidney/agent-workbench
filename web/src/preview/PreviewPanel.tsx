@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  Download,
   ExternalLink,
   FileText,
   Folder,
@@ -18,7 +19,7 @@ import {
   SquareTerminal,
   X,
 } from "lucide-react";
-import { api } from "../lib/api";
+import { api, download } from "../lib/api";
 import {
   canonicalAddress,
   fileFrameSandbox,
@@ -451,6 +452,8 @@ function TabView({
     page.mode !== "unavailable";
   const canEdit =
     tab.kind === "file" && !!tab.path && !tab.missing && !!page?.preview.text;
+  // Any file tab, whatever it shows, downloads as it is on disk.
+  const canDownload = tab.kind === "file" && !!tab.path && !tab.missing;
   const expandButton = (
     <Button
       variant="ghost"
@@ -568,6 +571,17 @@ function TabView({
             }
           >
             <Maximize size={14} />
+          </Button>
+        )}
+        {canDownload && (
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Download"
+            title="Download this file"
+            onClick={() => void download(session, tab.path!).catch(onError)}
+          >
+            <Download size={14} />
           </Button>
         )}
         {canNewTab && (
