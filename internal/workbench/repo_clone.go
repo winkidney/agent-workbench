@@ -170,7 +170,12 @@ func (m *Manager) cloneAndSetUp(url string) (RepositoryUse, error) {
 	if _, err := gitRun(filepath.Dir(root), append(slowAbort, "clone", "-q", "--", url, root)...); err != nil {
 		return RepositoryUse{}, fmt.Errorf("could not clone %s (a private repository needs git's sign-in on this computer: gh auth login, then gh auth setup-git): %v", url, err)
 	}
-	if _, err := m.setUp(root, "", "", ""); err != nil {
+	// The agent only names a Moss made anew; the repository brings its own.
+	agent := m.defaultAgent()
+	if agent == "" {
+		agent = "claude"
+	}
+	if _, err := m.setUp(root, agent, "", ""); err != nil {
 		return RepositoryUse{Root: root}, err
 	}
 	out := RepositoryUse{Root: m.assistantsRoot()}
