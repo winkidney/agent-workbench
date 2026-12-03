@@ -350,6 +350,19 @@ func (s *Server) localAgentAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, map[string]any{"catalog": u, "assistants": list})
+	case rest == "assistants/clone" && r.Method == "POST":
+		// The user's own repository of assistants (repo_clone.go).
+		var v struct{ URL string }
+		if err := decode(w, r, &v); err != nil {
+			bad(w, err)
+			return
+		}
+		out, err := m.UseRepository(v.URL)
+		if err != nil {
+			bad(w, err)
+			return
+		}
+		writeJSON(w, out)
 	case rest == "assistants/install" && r.Method == "POST":
 		var v struct{ Catalog, Path, Dir, Agent string }
 		if err := decode(w, r, &v); err != nil {
@@ -378,7 +391,9 @@ func (s *Server) localAgentAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, u)
 	case rest == "assistants/reload" && r.Method == "POST":
-		// An agent changed an assistant.toml: apply it now (ADR 0014).
+		// An agent changed an assistant.toml: apply it now (ADR 0014). As
+		// at start, installed assistants' missing definitions come back.
+		m.ensureShared()
 		m.assistantsChanged()
 		m.rt.poke()
 		writeJSON(w, map[string]any{"assistants": len(m.Assistants())})

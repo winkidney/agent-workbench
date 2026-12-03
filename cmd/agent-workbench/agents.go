@@ -37,6 +37,7 @@ const agentUsage = `usage:
                                     [--catalog URL]
   agent-workbench assistant update NAME [--check]
   agent-workbench assistant reload
+  agent-workbench assistant clone URL
   agent-workbench assistant memory
   agent-workbench session new [--folder DIR] [--agent claude|codex] [--title T] TEXT
 
@@ -304,6 +305,30 @@ func agentCommand(group string, args []string) error {
 			return err
 		}
 		printUpdate(out, !fromCatalog.check)
+		return nil
+	case "assistant clone":
+		if len(rest) != 1 {
+			return errors.New("assistant clone URL (the git address of the user's repository of assistants)")
+		}
+		var out workbench.RepositoryUse
+		if err := c.call("POST", "assistants/clone", map[string]string{"url": rest[0]}, &out); err != nil {
+			return err
+		}
+		switch {
+		case out.Already:
+			fmt.Printf("%s already uses %s; read it again.\n", out.Root, rest[0])
+		case out.Pushed:
+			fmt.Printf("%s was empty: %s now backs up to it.\n", rest[0], out.Root)
+		default:
+			fmt.Printf("%s now has %s (branch %s).\n", out.Root, rest[0], out.Branch)
+		}
+		if out.Kept != "" {
+			fmt.Printf("What it had before is kept on the local branch %s (never pushed).\n", out.Kept)
+		}
+		fmt.Printf("Assistants (%d): %s. They are in the sidebar now.\n", len(out.Assistants), strings.Join(out.Assistants, ", "))
+		if len(out.Missing) > 0 {
+			fmt.Printf("Not complete yet (their catalog could not be reached): %s. Run agent-workbench assistant reload later.\n", strings.Join(out.Missing, ", "))
+		}
 		return nil
 	case "assistant reload":
 		if err := c.call("POST", "assistants/reload", nil, nil); err != nil {

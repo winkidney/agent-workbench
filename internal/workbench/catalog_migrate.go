@@ -47,7 +47,9 @@ func (m *Manager) MigrateAssistants(url string, apply bool, useCatalog []string)
 	if apply {
 		m.as.lockMu.Lock()
 		defer m.as.lockMu.Unlock()
-		if out, err := gitRun(root, "status", "--porcelain"); err != nil || strings.TrimSpace(out) != "" {
+		// Binding commits the lock and the folders it binds, so only those
+		// need to be committed first: other assistants may be at work.
+		if out, err := gitRun(root, "status", "--porcelain", "--", lockFile); err != nil || strings.TrimSpace(out) != "" {
 			return nil, fmt.Errorf("commit or put aside the changes in %s first:\n%s", root, out)
 		}
 	}
@@ -74,6 +76,8 @@ func (m *Manager) MigrateAssistants(url string, apply bool, useCatalog []string)
 			item.Skipped = "already from " + lock.Assistants[a.Dir].Catalog
 		case a.Error != "":
 			item.Skipped = "its assistant.toml has an error: " + a.Error
+		case apply && dirty(root, a.Dir):
+			item.Skipped = "commit the changes in its folder first"
 		}
 		if item.Skipped != "" {
 			items = append(items, item)
@@ -136,7 +140,7 @@ func (m *Manager) MigrateAssistants(url string, apply bool, useCatalog []string)
 		lock.Assistants[a.Dir] = entry
 		bound = append(bound, a.Dir)
 	}
-	if !apply {
+	if !apply || len(bound) == 0 {
 		return items, nil
 	}
 	if err := writeLock(root, lock); err != nil {
@@ -237,4 +241,10 @@ func boolOr(v *bool, missing bool) *bool {
 		return &x
 	}
 	return &missing
+}
+
+// dirty: whether an assistant's folder has changes git has not committed.
+func dirty(root, dir string) bool {
+	out, err := gitRun(root, "status", "--porcelain", "--", dir)
+	return err != nil || strings.TrimSpace(out) != ""
 }

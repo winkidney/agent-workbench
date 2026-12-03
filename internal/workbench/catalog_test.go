@@ -233,12 +233,23 @@ func TestOlderRepositoriesBindToTheirCatalog(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, lockFile)); err == nil {
 		t.Fatal("a dry run wrote the lock")
 	}
-	// Not with uncommitted changes.
+	// Not an assistant with uncommitted changes in its folder; another
+	// assistant's work in progress does not hold it up.
 	write("notes.md", "x")
-	if _, err := m.MigrateAssistants(url, true, nil); err == nil {
-		t.Fatal("migrated a repository with uncommitted changes")
+	items, err := m.MigrateAssistants(url, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range items {
+		if it.Dir == "mail" && it.Skipped != "commit the changes in its folder first" {
+			t.Fatalf("bound with uncommitted changes: %+v", it)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, lockFile)); err == nil {
+		t.Fatal("nothing bound, but the lock was written")
 	}
 	os.Remove(filepath.Join(dir, "notes.md"))
+	os.WriteFile(filepath.Join(root, "main", "state", "wip.md"), []byte("x"), 0o644)
 
 	if _, err := m.MigrateAssistants(url, true, []string{"mail/tools/fetch.py"}); err != nil {
 		t.Fatal(err)
@@ -274,7 +285,8 @@ func TestOlderRepositoriesBindToTheirCatalog(t *testing.T) {
 			t.Errorf("%s still committed", f)
 		}
 	}
-	if out, _ := exec.Command("git", "-C", root, "status", "--porcelain").Output(); len(out) != 0 {
+	// Only Moss's work in progress is left, uncommitted.
+	if out, _ := exec.Command("git", "-C", root, "status", "--porcelain").Output(); string(out) != "?? main/state/wip.md\n" {
 		t.Fatalf("not clean:\n%s", out)
 	}
 	// Once bound, it is not bound again.

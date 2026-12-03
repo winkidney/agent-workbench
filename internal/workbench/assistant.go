@@ -1695,7 +1695,10 @@ func (s *Server) assistantsAPI(w http.ResponseWriter, r *http.Request, rest stri
 		}
 		writeJSON(w, map[string]any{"catalog": v.Catalog, "applied": v.Apply, "assistants": items})
 	case rest == "reload" && r.Method == "POST":
-		// Read the assistant.toml files again (they are not watched).
+		// Read the assistant.toml files again (they are not watched), after
+		// what starting does: a repository cloned meanwhile has its
+		// installed assistants' definitions back from their catalogs.
+		m.ensureShared()
 		m.assistantsChanged()
 		m.rt.poke()
 		writeJSON(w, map[string]any{"root": m.assistantsRoot(), "assistants": m.Assistants()})
