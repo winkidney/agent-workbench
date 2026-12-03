@@ -296,9 +296,11 @@ export function applyEvent(d: Draft, e: WorkbenchEvent, ctx: Context) {
       return;
     }
     case "notice":
-      // A workbench message, such as a command result.
+      // A workbench message, such as a command result. One history carries
+      // (a Codex goal change, codex_goals.go) has an id: the same line when
+      // a page loads again.
       d.upsert({
-        key: "notice:" + e.seq,
+        key: "notice:" + (text(data.id) || e.seq),
         kind: "notice",
         text: text(data.text),
         tone: data.tone === "warn" ? "warn" : undefined,
@@ -463,11 +465,22 @@ export function reconcile(s: State, tail: State): State | null {
       blocks.set(k, b);
     }
   }
-  // Keep workbench-only notices and errors next to the record they followed.
+  // Keep workbench-only notices and errors next to the record they followed,
+  // except a notice the tail now has from the record itself ("Goal set: …",
+  // which live may follow with a hint about Plan mode).
+  const recorded = tail.keys
+    .map((k) => tail.blocks.get(k)!)
+    .filter((b) => b.kind === "notice" && b.key.startsWith("notice:goal:"))
+    .map((b) => b.text ?? "");
   for (let i = 0; i < live.length; i++) {
     const b = s.blocks.get(live[i])!;
     if (tail.blocks.has(b.key)) continue;
     if (!b.streaming && (!b.local || b.kind === "user")) continue;
+    if (
+      b.kind === "notice" &&
+      recorded.some((t) => b.text === t || !!b.text?.startsWith(t + "\n"))
+    )
+      continue;
     let at = keys.length;
     for (let j = i - 1; j >= 0; j--) {
       const p = keys.indexOf(live[j]);

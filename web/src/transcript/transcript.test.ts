@@ -957,3 +957,63 @@ describe("questions cut off when the engine stops", () => {
     expect(askStates(order(after)).get("ask")!.status).toBe("unanswered");
   });
 });
+
+// Codex leaves goal changes out of its history; the server adds them as
+// notices with an id (codex_goals.go).
+describe("goal changes in Codex history", () => {
+  const item = (id: string, text: string) => ({
+    seq: 0,
+    session: "s",
+    kind: "native",
+    time: "",
+    data: {
+      method: "item/completed",
+      params: {
+        item: { id, type: "userMessage", content: [{ type: "text", text }] },
+      },
+    },
+  });
+  const goal = (text: string, at: string) => ({
+    seq: 0,
+    session: "s",
+    kind: "notice",
+    time: at,
+    data: { text, id: "goal:" + at },
+  });
+  it("keeps one line per change when pages load again", () => {
+    const page = [
+      item("u1", "go"),
+      goal("Goal updated: ship it", "2026-12-02T20:22:38.080Z"),
+    ];
+    const first = fromHistory(page, "codex", false);
+    expect(first.keys).toEqual(["u1", "notice:goal:2026-12-02T20:22:38.080Z"]);
+    // An older page that holds it too adds no second line.
+    const older = fromHistory([item("u0", "start"), ...page], "codex", false);
+    expect(prepend(first, older).keys).toEqual([
+      "u0",
+      "u1",
+      "notice:goal:2026-12-02T20:22:38.080Z",
+    ]);
+  });
+  it("lets the live notice give way to the recorded one", () => {
+    const live = applyEvents(
+      fromHistory([item("u1", "go")], "codex", false),
+      [
+        ev("notice", {
+          text: "Goal set: ship it\nCodex does not pursue a goal in Plan mode; switch to Default to start it.",
+        }),
+        ev("notice", { text: "Usage limits reset in 2h" }),
+      ],
+      { agent: "codex", history: false },
+    );
+    const tail = fromHistory(
+      [item("u1", "go"), goal("Goal set: ship it", "2026-12-02T20:20:05.053Z")],
+      "codex",
+      false,
+    );
+    const texts = blocks(reconcile(live, tail)!)
+      .filter((b) => b.kind === "notice")
+      .map((b) => b.text);
+    expect(texts).toEqual(["Goal set: ship it", "Usage limits reset in 2h"]);
+  });
+});

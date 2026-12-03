@@ -970,6 +970,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			bad(w, err)
 			return
 		}
+		if native.Agent == "codex" {
+			// Codex's history leaves out goal changes (codex_goals.go).
+			v.Events = withGoalChanges(v.Events, m.codexGoalChanges(native.ID), !v.HasMore, native.ID)
+		}
 		if !live && m.isExternal(native) {
 			live, _ = m.externalRunning(native)
 		}
