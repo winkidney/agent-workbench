@@ -3,6 +3,7 @@ package workbench
 import (
 	"errors"
 	"fmt"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -34,13 +35,23 @@ type RepositoryUse struct {
 	Missing []string `json:"missing,omitempty"`
 }
 
-// cloneURL checks a repository's address: one line, not an option.
-func cloneURL(url string) (string, error) {
-	url = strings.TrimSpace(url)
-	if url == "" || strings.HasPrefix(url, "-") || strings.ContainsAny(url, " \t\r\n") {
+// cloneURL checks a repository's address: one line, not an option, and
+// without a password or token in it (it would be kept in .git/config and
+// shown in messages): git's sign-in holds those.
+func cloneURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.HasPrefix(raw, "-") || strings.ContainsAny(raw, " \t\r\n") {
 		return "", errors.New("give the repository's git address, like https://github.com/you/assistants.git")
 	}
-	return url, nil
+	if u, err := neturl.Parse(raw); err == nil && u.User != nil && (u.Scheme == "http" || u.Scheme == "https") {
+		return "", errors.New("leave the sign-in out of the address (git keeps it: gh auth login, then gh auth setup-git)")
+	}
+	if u, err := neturl.Parse(raw); err == nil && u.User != nil {
+		if _, ok := u.User.Password(); ok {
+			return "", errors.New("leave the password out of the address")
+		}
+	}
+	return raw, nil
 }
 
 // UseRepository makes the repository at url this computer's repository of
@@ -91,22 +102,45 @@ func (m *Manager) UseRepository(url string) (RepositoryUse, error) {
 		out.Pushed = true
 		return m.afterRepository(out), nil
 	}
-	kept, err := m.keepLocal(root, url)
-	if err != nil {
-		return undo(err)
-	}
-	out.Kept = kept
+	// Held from keeping what is here to the checkout: a commit in between
+	// (a background run's) would be left behind on the old branch.
 	m.as.bg.Lock()
-	_, err = gitRun(root, "checkout", "-q", "-f", "-B", branch, "origin/"+branch)
-	if err == nil {
-		_, err = gitRun(root, "branch", "-q", "--set-upstream-to", "origin/"+branch)
-	}
+	kept, err := m.switchTo(root, url, branch)
 	m.as.bg.Unlock()
 	if err != nil {
 		return undo(err)
 	}
-	out.Branch = branch
+	out.Kept, out.Branch = kept, branch
 	return m.afterRepository(out), nil
+}
+
+// switchTo keeps what the repository has on a local branch and checks out
+// origin's branch in its place; on failure it puts the repository back as
+// it was (its uncommitted changes uncommitted). as.bg is held.
+func (m *Manager) switchTo(root, url, branch string) (string, error) {
+	was, _ := gitRun(root, "symbolic-ref", "-q", "--short", "HEAD")
+	was = strings.TrimSpace(was)
+	head, _ := gitRun(root, "rev-parse", "-q", "--verify", "HEAD")
+	head = strings.TrimSpace(head)
+	kept, committed, err := keepLocal(root, url)
+	if err != nil {
+		return "", err
+	}
+	_, err = gitRun(root, "checkout", "-q", "-f", "-B", branch, "origin/"+branch)
+	if err == nil {
+		_, err = gitRun(root, "branch", "-q", "--set-upstream-to", "origin/"+branch)
+	}
+	if err == nil || kept == "" || was == "" {
+		return kept, err
+	}
+	// The old branch at what was kept, then the commit keepLocal made
+	// undone (its changes stay in the folder), and no kept branch.
+	_, _ = gitRun(root, "checkout", "-q", "-f", "-B", was, kept)
+	if committed && head != "" {
+		_, _ = gitRun(root, "reset", "-q", head)
+	}
+	_, _ = gitRun(root, "branch", "-q", "-D", kept)
+	return "", err
 }
 
 // remoteBranch is origin's default branch, "" for an empty repository.
@@ -131,27 +165,29 @@ func remoteBranch(root string) (string, error) {
 
 // keepLocal commits what the repository has (the secret check applies) and
 // keeps it on a local branch, which is never pushed: the automatic push
-// sends the current branch only (sync.go).
-func (m *Manager) keepLocal(root, url string) (string, error) {
-	m.as.bg.Lock()
-	defer m.as.bg.Unlock()
+// sends the current branch only (sync.go). as.bg is held.
+func keepLocal(root, url string) (kept string, committed bool, err error) {
 	if _, err := gitRun(root, "add", "-A"); err != nil {
-		return "", err
+		return "", false, err
 	}
 	if _, err := gitRun(root, "diff", "--cached", "--quiet"); err != nil {
-		if _, err := gitWithName(root, "commit", "-q", "-m", "Assistants on this computer before "+url); err != nil {
+		if _, err := gitWithName(root, "commit", "-q", "-m", "Assistants on this computer before using "+url); err != nil {
 			_, _ = gitRun(root, "reset", "-q")
-			return "", err
+			return "", false, err
 		}
+		committed = true
 	}
 	if _, err := gitRun(root, "rev-parse", "-q", "--verify", "HEAD"); err != nil {
-		return "", nil
+		return "", committed, nil
 	}
-	kept := "before-clone-" + time.Now().Format("20060102-150405")
+	kept = "before-clone-" + time.Now().Format("20060102-150405")
 	if _, err := gitRun(root, "branch", kept, "HEAD"); err != nil {
-		return "", err
+		if committed {
+			_, _ = gitRun(root, "reset", "-q", "HEAD~1")
+		}
+		return "", false, err
 	}
-	return kept, nil
+	return kept, committed, nil
 }
 
 // cloneAndSetUp clones url to ~/assistants and sets it up there, as
@@ -187,7 +223,7 @@ func (m *Manager) cloneAndSetUp(url string) (RepositoryUse, error) {
 // installed assistants' definitions from their catalogs, agent files),
 // reads the assistants again and says which are there.
 func (m *Manager) afterRepository(out RepositoryUse) RepositoryUse {
-	m.ensureShared()
+	m.reloadShared()
 	m.assistantsChanged()
 	if m.rt != nil {
 		m.rt.poke()
@@ -195,19 +231,34 @@ func (m *Manager) afterRepository(out RepositoryUse) RepositoryUse {
 	for _, a := range m.Assistants() {
 		out.Assistants = append(out.Assistants, a.Name)
 	}
-	if lock, err := readLock(out.Root); err == nil {
-		for d, e := range lock.Assistants {
-			for rel := range e.Files {
-				if !safeRel(rel) {
-					continue
-				}
-				if _, err := os.Stat(filepath.Join(out.Root, d, filepath.FromSlash(rel))); err != nil {
-					out.Missing = append(out.Missing, d)
-					break
-				}
+	out.Missing = missingDefinitions(out.Root)
+	return out
+}
+
+// missingDefinitions: the installed assistants missing a definition file.
+func missingDefinitions(root string) []string {
+	if root == "" {
+		return nil
+	}
+	lock, err := readLock(root)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for d, e := range lock.Assistants {
+		if _, err := os.Stat(filepath.Join(root, d)); err != nil {
+			continue // uninstalled (restoreDefinitions)
+		}
+		for rel := range e.Files {
+			if !safeRel(rel) {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(root, d, filepath.FromSlash(rel))); err != nil {
+				out = append(out, d)
+				break
 			}
 		}
-		sort.Strings(out.Missing)
 	}
+	sort.Strings(out)
 	return out
 }

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -351,11 +352,21 @@ func (s *Server) localAgentAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, map[string]any{"catalog": u, "assistants": list})
 	case rest == "assistants/clone" && r.Method == "POST":
-		// The user's own repository of assistants (repo_clone.go).
-		var v struct{ URL string }
+		// The user's own repository of assistants (repo_clone.go): Moss's
+		// to do, or the user's in a terminal; not an assistant that reads
+		// outside content (its routines would run here at once).
+		var v struct{ URL, Caller string }
 		if err := decode(w, r, &v); err != nil {
 			bad(w, err)
 			return
+		}
+		if v.Caller != "" {
+			s, ok := m.callerSession(v.Caller)
+			main, err := m.assistant("main")
+			if !ok || err != nil || filepath.Clean(s.Cwd) != filepath.Clean(main.Path) {
+				http.Error(w, "only Moss sets up the user's repository: ask Moss", http.StatusForbidden)
+				return
+			}
 		}
 		out, err := m.UseRepository(v.URL)
 		if err != nil {
@@ -393,7 +404,7 @@ func (s *Server) localAgentAPI(w http.ResponseWriter, r *http.Request) {
 	case rest == "assistants/reload" && r.Method == "POST":
 		// An agent changed an assistant.toml: apply it now (ADR 0014). As
 		// at start, installed assistants' missing definitions come back.
-		m.ensureShared()
+		m.reloadShared()
 		m.assistantsChanged()
 		m.rt.poke()
 		writeJSON(w, map[string]any{"assistants": len(m.Assistants())})

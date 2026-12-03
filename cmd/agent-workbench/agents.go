@@ -52,6 +52,8 @@ session, and --folder defaults to the current directory.
 // localClient calls the running workbench's /api/local/*.
 type localClient struct {
 	base, token, caller string
+	// How long a call may take (default 120 s).
+	timeout time.Duration
 }
 
 func newLocalClient(dataDir string) (*localClient, error) {
@@ -91,7 +93,11 @@ func (c *localClient) call(method, path string, body, out any) error {
 	req.Header.Set("X-Workbench-Agent", c.token)
 	req.Header.Set("Content-Type", "application/json")
 	// A new or sleeping receiver may take a while to start.
-	res, err := (&http.Client{Timeout: 120 * time.Second}).Do(req)
+	timeout := c.timeout
+	if timeout == 0 {
+		timeout = 120 * time.Second
+	}
+	res, err := (&http.Client{Timeout: timeout}).Do(req)
 	var data []byte
 	status := 0
 	if err != nil {
@@ -105,7 +111,7 @@ func (c *localClient) call(method, path string, body, out any) error {
 		if body != nil {
 			raw, _ = json.Marshal(body)
 		}
-		r, merr := mailboxCall(box, workbench.MailboxRequest{Method: method, Path: path, Token: c.token, Body: raw}, 120*time.Second)
+		r, merr := mailboxCall(box, workbench.MailboxRequest{Method: method, Path: path, Token: c.token, Body: raw}, timeout)
 		if merr != nil {
 			return fmt.Errorf("%v; and through the mailbox: %v", err, merr)
 		}
@@ -311,7 +317,9 @@ func agentCommand(group string, args []string) error {
 			return errors.New("assistant clone URL (the git address of the user's repository of assistants)")
 		}
 		var out workbench.RepositoryUse
-		if err := c.call("POST", "assistants/clone", map[string]string{"url": rest[0]}, &out); err != nil {
+		// Cloning and fetching catalogs can take a while.
+		c.timeout = 10 * time.Minute
+		if err := c.call("POST", "assistants/clone", map[string]string{"url": rest[0], "caller": c.caller}, &out); err != nil {
 			return err
 		}
 		switch {

@@ -76,7 +76,7 @@ func (m *Manager) MigrateAssistants(url string, apply bool, useCatalog []string)
 			item.Skipped = "already from " + lock.Assistants[a.Dir].Catalog
 		case a.Error != "":
 			item.Skipped = "its assistant.toml has an error: " + a.Error
-		case apply && dirty(root, a.Dir):
+		case dirty(root, a.Dir):
 			item.Skipped = "commit the changes in its folder first"
 		}
 		if item.Skipped != "" {

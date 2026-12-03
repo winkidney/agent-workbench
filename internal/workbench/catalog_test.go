@@ -236,6 +236,9 @@ func TestOlderRepositoriesBindToTheirCatalog(t *testing.T) {
 	// Not an assistant with uncommitted changes in its folder; another
 	// assistant's work in progress does not hold it up.
 	write("notes.md", "x")
+	if plan, _ := m.MigrateAssistants(url, false, nil); plan[len(plan)-1].Skipped == "" {
+		t.Fatalf("the plan binds a folder with changes: %+v", plan)
+	}
 	items, err := m.MigrateAssistants(url, true, nil)
 	if err != nil {
 		t.Fatal(err)

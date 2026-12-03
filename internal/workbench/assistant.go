@@ -773,12 +773,50 @@ func writeShared(root, lang string) (bool, error) {
 // shared files this one has (a new shared skill), never changing one that
 // is there.
 func (m *Manager) ensureShared() {
-	root := m.assistantsRoot()
-	if root == "" {
+	if commit := m.upToDate(); commit != nil {
+		commit()
+	}
+}
+
+// reloadShared is ensureShared for a reload: its commit, which waits while
+// a background run holds as.bg (up to its 15 minutes), goes on by itself
+// instead of holding the reload up.
+func (m *Manager) reloadShared() {
+	if commit := m.upToDate(); commit != nil {
+		go commit()
+	}
+}
+
+// reloading: a page's reload brings the repository up to date at most once
+// at a time, in the background (catalogs may be slow to fetch).
+var reloading sync.Mutex
+
+// reloadSharedSoon is reloadShared off the request: the page's list comes
+// at once, and again ("assistants" event) once something came back.
+func (m *Manager) reloadSharedSoon() {
+	if !reloading.TryLock() {
 		return
 	}
+	go func() {
+		defer reloading.Unlock()
+		root := m.assistantsRoot()
+		missing := len(missingDefinitions(root))
+		m.reloadShared()
+		if missing > 0 && len(missingDefinitions(root)) != missing {
+			m.assistantsChanged()
+		}
+	}()
+}
+
+// upToDate does what ensureShared does but commit, and returns the commit
+// when there is one to make.
+func (m *Manager) upToDate() func() {
+	root := m.assistantsRoot()
+	if root == "" {
+		return nil
+	}
 	if _, err := os.Stat(root); err != nil {
-		return
+		return nil
 	}
 	wrote, err := writeShared(root, m.language())
 	if err != nil {
@@ -808,8 +846,9 @@ func (m *Manager) ensureShared() {
 	}
 	if wrote || len(drop) > 0 {
 		// What refreshManaged just took out of the index leaves with it.
-		m.commitPaths(root, "chore: add shared files from Agent Workbench", paths, drop...)
+		return func() { m.commitPaths(root, "chore: add shared files from Agent Workbench", paths, drop...) }
 	}
+	return nil
 }
 
 // installedAgents says which agents' programs can be found.
@@ -1697,8 +1736,9 @@ func (s *Server) assistantsAPI(w http.ResponseWriter, r *http.Request, rest stri
 	case rest == "reload" && r.Method == "POST":
 		// Read the assistant.toml files again (they are not watched), after
 		// what starting does: a repository cloned meanwhile has its
-		// installed assistants' definitions back from their catalogs.
-		m.ensureShared()
+		// installed assistants' definitions back from their catalogs. That
+		// may fetch, so it goes on after the answer, which comes at once.
+		m.reloadSharedSoon()
 		m.assistantsChanged()
 		m.rt.poke()
 		writeJSON(w, map[string]any{"root": m.assistantsRoot(), "assistants": m.Assistants()})
