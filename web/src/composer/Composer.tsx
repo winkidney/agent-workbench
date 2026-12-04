@@ -28,6 +28,13 @@ import {
   type Route,
 } from "./commands";
 import { goalIntent, type Goal } from "./goal";
+import {
+  snippetItems,
+  snippetList,
+  snippetRoute,
+  snippetTrigger,
+  type Snippet,
+} from "./snippets";
 import { ElsewhereBar } from "./ElsewhereBar";
 import { shownSuggestion } from "./suggestion";
 import { pastedImages, useAttachments, type Attachment } from "./attachments";
@@ -160,23 +167,40 @@ export function Composer({
       live = false;
     };
   }, [t?.kind, catalog, session.id]);
+  // "/s ": snippets (snippets.ts), read each time the list opens.
+  const st = snippetTrigger(prompt, caret);
+  const [snippets, setSnippets] = useState<Snippet[] | null>(null);
+  useEffect(() => {
+    if (!st) return setSnippets(null);
+    let live = true;
+    snippetList()
+      .then((s) => live && setSnippets(s))
+      .catch(() => live && setSnippets([]));
+    return () => {
+      live = false;
+    };
+  }, [!!st]);
   // "%": another session or an assistant (targets.ts).
-  const tt = !t && targets?.length ? targetTrigger(prompt, caret) : null;
-  const shown: Item[] = t
-    ? catalog
-      ? menuItems(catalog, t)
+  const tt = !t && !st && targets?.length ? targetTrigger(prompt, caret) : null;
+  const shown: Item[] = st
+    ? snippets
+      ? snippetItems(snippets, st.query)
       : []
-    : tt
-      ? targetItems(tt.query, targets!).map((x) => ({
-          name: x.token,
-          hint: x.name,
-          description: [x.detail, x.status].filter(Boolean).join(" · "),
-          badge: x.kind,
-        }))
-      : [];
-  const open = (!!t || !!tt) && !dismissed && !session.readOnly;
-  const query = t?.query ?? tt?.query;
-  useEffect(() => setActive(0), [t?.kind, tt?.delegate, query]);
+    : t
+      ? catalog
+        ? menuItems(catalog, t)
+        : []
+      : tt
+        ? targetItems(tt.query, targets!).map((x) => ({
+            name: x.token,
+            hint: x.name,
+            description: [x.detail, x.status].filter(Boolean).join(" · "),
+            badge: x.kind,
+          }))
+        : [];
+  const open = (!!st || !!t || !!tt) && !dismissed && !session.readOnly;
+  const query = st?.query ?? t?.query ?? tt?.query;
+  useEffect(() => setActive(0), [!!st, t?.kind, tt?.delegate, query]);
   // The list changed under the selection (sessions came and went).
   useEffect(() => {
     if (active >= shown.length) setActive(0);
@@ -196,6 +220,8 @@ export function Composer({
 
   const syncCaret = (el: HTMLTextAreaElement) => setCaret(el.selectionStart);
   const pick = (item: Item) => {
+    // A snippet replaces the whole message, to be edited before it is sent.
+    if (st) return item.insert !== undefined && startWith(item.insert);
     if (!t && !tt) return;
     const next = t
       ? complete(prompt, t, item.name)
@@ -257,6 +283,24 @@ export function Composer({
   const submit = async (queue = false) => {
     const text = prompt;
     if (!sendable || disabled || readOnly) return;
+    // "/s …" is never sent, even with the list closed or the catalog not
+    // loaded: the best match takes its place, or nothing happens.
+    const sr = snippetRoute(text);
+    if (sr?.kind === "edit") {
+      setPrompt("");
+      return onAction("snippets", "");
+    }
+    if (sr) {
+      if (!sr.query) return startWith("/s ");
+      const best = snippetItems(
+        await snippetList().catch(() => []),
+        sr.query,
+        1,
+      )[0];
+      return best?.insert !== undefined
+        ? startWith(best.insert)
+        : setDismissed(false);
+    }
     let r: Route = { kind: "send" };
     // "%name": the message goes there instead; "%%name": here, asking it.
     const to = targets?.length
@@ -327,12 +371,12 @@ export function Composer({
       {starters && !prompt && !running && !readOnly && (
         <QuickStart starters={starters} onPick={startWith} />
       )}
-      {open && (t || tt) && (
+      {open && (st || t || tt) && (
         <CommandMenu
-          kind={t ? t.kind : "%"}
+          kind={st ? "snippet" : t ? t.kind : "%"}
           items={shown}
           active={active}
-          loading={!!t && !catalog}
+          loading={st ? !snippets : !!t && !catalog}
           onPick={pick}
           onHover={setActive}
         />
@@ -494,9 +538,17 @@ export function Composer({
                 setActive((a) => (a + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
                 return;
               }
-              if ((e.key === "Enter" || e.key === "Tab") && shown[active]) {
-                // Pick, unless the token already names the item exactly.
-                const exact = query === shown[active].name;
+              // In the snippet list Shift+Enter and Alt+Enter add a line.
+              const line =
+                !!st && e.key === "Enter" && (e.shiftKey || e.altKey);
+              if (
+                (e.key === "Enter" || e.key === "Tab") &&
+                shown[active] &&
+                !line
+              ) {
+                // Pick, unless the token already names the item exactly
+                // (a snippet is always picked: "/s name" is never sent).
+                const exact = !st && query === shown[active].name;
                 if (!(exact && e.key === "Enter")) {
                   e.preventDefault();
                   pick(shown[active]);

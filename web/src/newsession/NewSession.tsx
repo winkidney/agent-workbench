@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Loader2 } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { NewSessionOptions, type Options } from "../AgentControls";
@@ -31,6 +31,14 @@ import {
 import { OPTION_KEYS } from "../agentOptions";
 import { QuickStart } from "../assistants/QuickStart";
 import { AssistantHome } from "../assistants/lazy";
+import { CommandMenu } from "../composer/CommandMenu";
+import {
+  snippetItems,
+  snippetList,
+  snippetRoute,
+  snippetTrigger,
+  type Snippet,
+} from "../composer/snippets";
 
 type Agent = "claude" | "codex";
 const STORE = "workbench-new";
@@ -54,6 +62,7 @@ export function NewSession({
   continues,
   onCreated,
   onView,
+  onEditSnippets,
 }: {
   sessions: Session[];
   workspaces: string[];
@@ -67,6 +76,8 @@ export function NewSession({
   onCreated: (s: Session) => void;
   // Opens added images in the viewer.
   onView?: (items: ViewItem[], index: number) => void;
+  // "/snippets" (ADR 0035).
+  onEditSnippets?: () => void;
 }) {
   // The assistant's sessions that need the user, named on its card.
   const waiting = useMemo(
@@ -134,8 +145,56 @@ export function NewSession({
     } catch {}
   };
   const project = recent.find((p) => p.path === cwd);
+  // Puts text in the box, the caret at its end.
+  const fill = (t: string) => {
+    setText(t);
+    setCaret(t.length);
+    setDismissed(false);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(t.length, t.length);
+    });
+  };
+  // "/s ": the snippet list, as in a session's composer (snippets.ts).
+  const [caret, setCaret] = useState(0);
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+  const st = busy ? null : snippetTrigger(text, caret);
+  const [snippets, setSnippets] = useState<Snippet[] | null>(null);
+  useEffect(() => {
+    if (!st) return setSnippets(null);
+    let live = true;
+    snippetList()
+      .then((s) => live && setSnippets(s))
+      .catch(() => live && setSnippets([]));
+    return () => {
+      live = false;
+    };
+  }, [!!st]);
+  const shown = st && snippets ? snippetItems(snippets, st.query) : [];
+  const menuOpen = !!st && !dismissed;
+  useEffect(() => setActive(0), [st?.query]);
   const submit = async () => {
-    if (!sendable || !cwd || busy) return;
+    if (!sendable || busy) return;
+    // "/s …" is never sent: the best match takes its place. Neither needs a
+    // project.
+    const sr = snippetRoute(text);
+    if (sr?.kind === "edit") {
+      setText("");
+      return onEditSnippets?.();
+    }
+    if (sr) {
+      if (!sr.query) return fill("/s ");
+      const best = snippetItems(
+        await snippetList().catch(() => []),
+        sr.query,
+        1,
+      )[0];
+      return best?.insert !== undefined
+        ? fill(best.insert)
+        : setDismissed(false);
+    }
+    if (!cwd) return;
     setBusy(true);
     setError("");
     try {
@@ -198,29 +257,13 @@ export function NewSession({
       </div>
       {/* The assistant's home card (ADR 0015); its examples fill the box. */}
       {assistant && (
-        <AssistantHome
-          assistant={assistant}
-          waiting={waiting}
-          onTry={(t) => {
-            setText(t);
-            requestAnimationFrame(() => {
-              input.current?.focus();
-              input.current?.setSelectionRange(t.length, t.length);
-            });
-          }}
-        />
+        <AssistantHome assistant={assistant} waiting={waiting} onTry={fill} />
       )}
       {assistant?.dir === "main" && !text && (
         <QuickStart
           // Its card above has the requests to try: the actions here.
           starters={assistant.examples?.length ? MAIN_ACTIONS : MAIN_STARTERS}
-          onPick={(t) => {
-            setText(t);
-            requestAnimationFrame(() => {
-              input.current?.focus();
-              input.current?.setSelectionRange(t.length, t.length);
-            });
-          }}
+          onPick={fill}
         />
       )}
       <form
@@ -235,6 +278,16 @@ export function NewSession({
         }}
         {...drop.handlers}
       >
+        {menuOpen && (
+          <CommandMenu
+            kind="snippet"
+            items={shown}
+            active={active}
+            loading={!snippets}
+            onPick={(it) => it.insert !== undefined && fill(it.insert)}
+            onHover={setActive}
+          />
+        )}
         <AttachmentStrip
           items={images.items}
           notice={images.notice}
@@ -249,7 +302,12 @@ export function NewSession({
           placeholder={`Describe a task for ${agentName}…`}
           value={text}
           disabled={busy}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setCaret(e.target.selectionStart);
+            setDismissed(false);
+          }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onPaste={(e) => {
             const files = pastedImages(e.clipboardData);
             if (!files.length) return;
@@ -257,6 +315,31 @@ export function NewSession({
             images.add(files);
           }}
           onKeyDown={(e) => {
+            if (menuOpen && !e.nativeEvent.isComposing) {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                const n = shown.length || 1;
+                setActive((a) => (a + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+                return;
+              }
+              // Shift+Enter and Alt+Enter still add a line.
+              const line = e.key === "Enter" && (e.shiftKey || e.altKey);
+              if (
+                (e.key === "Enter" || e.key === "Tab") &&
+                shown[active] &&
+                !line
+              ) {
+                e.preventDefault();
+                const it = shown[active];
+                if (it.insert !== undefined) fill(it.insert);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setDismissed(true);
+                return;
+              }
+            }
             if (newlineKey(e)) return;
             if (e.key === "Enter" && !e.nativeEvent.isComposing) {
               e.preventDefault();

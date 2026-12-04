@@ -994,6 +994,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		s.media(w, r)
 	case path == "text" && (r.Method == "GET" || r.Method == "PUT"):
 		s.textFile(w, r)
+	case path == "snippets" && (r.Method == "GET" || r.Method == "PUT"):
+		s.snippetsAPI(w, r)
 	case path == "resolve" && r.Method == "GET":
 		// Where a path a session wrote is, relative to its directory, so the
 		// page can show it in its file list.

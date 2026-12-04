@@ -166,6 +166,7 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 
 import { Dialog, DialogContent, DialogTitle } from "./components/ui/dialog";
+import { SnippetsDialog } from "./snippets/SnippetsDialog";
 
 type Event = WorkbenchEvent;
 export default function App() {
@@ -237,6 +238,8 @@ export default function App() {
       assistant?: Assistant;
       continues?: string;
     } | null>(null),
+    // "/snippets": the snippets file open in its dialog (ADR 0035).
+    [editingSnippets, setEditingSnippets] = useState(false),
     [entries, setEntries] = useState<Entry[]>([]),
     [path, setPath] = useState(""),
     // The file list entry a link pointed at, relative to the session's
@@ -2224,6 +2227,7 @@ export default function App() {
                 onCommand={runCommand}
                 onAction={(action) => {
                   if (action === "new") openNewSession(current.cwd);
+                  if (action === "snippets") setEditingSnippets(true);
                 }}
                 onInterrupt={() => void act("interrupt").catch(() => {})}
                 onBackground={moveToBackground}
@@ -2247,6 +2251,7 @@ export default function App() {
               }
               continues={composing?.continues}
               onView={view}
+              onEditSnippets={() => setEditingSnippets(true)}
               onCreated={(s) => {
                 setSessions((old) => [s, ...old.filter((x) => x.id !== s.id)]);
                 setComposing(null);
@@ -2256,6 +2261,9 @@ export default function App() {
             />
           )}
         </main>
+        {editingSnippets && (
+          <SnippetsDialog onClose={() => setEditingSnippets(false)} />
+        )}
         {/* Kept while the side chat shows in its place: tabs and an unsaved
             edit stay. */}
         {panel && (

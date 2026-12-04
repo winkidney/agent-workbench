@@ -23,7 +23,8 @@ type Command struct {
 	Description  string   `json:"description,omitempty"`
 	Kind         string   `json:"kind"`   // command | skill
 	Source       string   `json:"source"` // native | workbench
-	// Action is done by the page itself: new, status, skills.
+	// Action is done by the page itself: new, status, skills, snippet,
+	// snippets.
 	Action string `json:"action,omitempty"`
 }
 
@@ -64,6 +65,9 @@ var workbenchCommands = []workbenchCommand{
 	{Command: Command{Name: "usage", Description: "Show account usage and limits", Action: "status"}},
 	{agents: "codex", Command: Command{Name: "skills", Description: "Use skills for specific tasks", Action: "skills"}},
 	{agents: "codex", Command: Command{Name: "quit", Aliases: []string{"exit"}, Description: "Put the engine to sleep"}},
+	// Snippets (ADR 0035): the page inserts or edits them; never sent.
+	{Command: Command{Name: "s", ArgumentHint: "<filter>", Description: "Insert a snippet", Action: "snippet"}},
+	{Command: Command{Name: "snippets", Description: "Edit your snippets", Action: "snippets"}},
 }
 
 // Argument hints for Claude commands that report none in stream-json mode

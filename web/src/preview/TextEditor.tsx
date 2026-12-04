@@ -53,19 +53,32 @@ function replace(
     ta.setRangeText(text, from, to, "end");
 }
 
+// How the editor reads and saves its file, when it is not a session's
+// (the snippets file, ADR 0035). save without a stamp overwrites.
+export type TextIO = {
+  load: () => Promise<{ text: string; stamp: string }>;
+  save: (text: string, stamp?: string) => Promise<string>;
+};
+
 // A plain text box for a text file the preview shows. Its text lives only
 // here: closing the editor lets it go.
 export function TextEditor({
   session,
   path,
+  io,
+  guard,
   controls,
   onDone,
   onSaved,
   onError,
 }: {
   session: string;
-  // Relative to the session's directory.
+  // Relative to the session's directory; with io, only shown.
   path: string;
+  io?: TextIO;
+  // Names this editor's unsaved changes (unsaved.ts), for what closes it
+  // from outside; its own otherwise.
+  guard?: symbol;
   // The preview's own buttons kept while editing (expand, close).
   controls?: ReactNode;
   onDone: () => void;
@@ -73,6 +86,8 @@ export function TextEditor({
   onError: (e: unknown) => void;
 }) {
   const name = path.split("/").pop() || path;
+  const own = useRef(Symbol("editor")).current;
+  const editor = guard ?? own;
   const area = useRef<HTMLTextAreaElement>(null);
   // The text as last loaded or saved, with \n line ends.
   const original = useRef("");
@@ -92,7 +107,7 @@ export function TextEditor({
   useEffect(() => {
     let live = true;
     setMeta(null);
-    loadText(session, path)
+    (io ? io.load() : loadText(session, path))
       .then(({ text, stamp }) => {
         if (!live) return;
         original.current = asLines(text);
@@ -126,10 +141,10 @@ export function TextEditor({
     ta.scrollTop = 0;
   }, [meta?.version]);
 
-  useEffect(() => markUnsaved(dirty ? name : null), [dirty, name]);
+  useEffect(() => markUnsaved(editor, dirty ? name : null), [dirty, name]);
   useEffect(
     () => () => {
-      markUnsaved(null);
+      markUnsaved(editor, null);
       cancelAnimationFrame(frame.current);
     },
     [],
@@ -157,24 +172,25 @@ export function TextEditor({
   const save = async (overwrite = false) => {
     const ta = area.current;
     if (!ta || !meta || saving.current) return;
-    if (!overwrite && ta.value === original.current) return;
+    // A file io names that is not there yet is saved even unchanged.
+    const creating = !!io && meta.stamp === "";
+    if (!overwrite && !creating && ta.value === original.current) return;
     const value = ta.value;
     saving.current = true;
     setBusy(true);
     setProblem(null);
     try {
-      const stamp = await saveText(
-        session,
-        path,
-        toDisk(value, meta.eol),
-        overwrite ? undefined : meta.stamp,
-      );
+      const text = toDisk(value, meta.eol);
+      const stamp = overwrite ? undefined : meta.stamp;
+      const next = await (io
+        ? io.save(text, stamp)
+        : saveText(session, path, text, stamp));
       original.current = value;
-      setMeta((m) => m && { ...m, stamp });
+      setMeta((m) => m && { ...m, stamp: next });
       // Typed while it saved: still unsaved.
       setDirty(area.current ? area.current.value !== value : false);
       setSaved(true);
-      onSaved(stamp);
+      onSaved(next);
     } catch (e) {
       setProblem(
         e instanceof Conflict
@@ -191,7 +207,7 @@ export function TextEditor({
   };
 
   const done = () => {
-    if (dirty && !mayLeave()) return;
+    if (dirty && !mayLeave(editor)) return;
     onDone();
   };
 
@@ -269,7 +285,7 @@ export function TextEditor({
         <Button
           size="sm"
           className="text-editor-action"
-          disabled={!dirty || busy}
+          disabled={(!dirty && !(io && meta?.stamp === "")) || busy}
           title={`Save (${SAVE_KEYS})`}
           onClick={() => void save()}
         >

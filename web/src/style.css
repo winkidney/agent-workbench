@@ -5853,6 +5853,10 @@ body.resizing iframe {
   border-color: color-mix(in oklch, var(--info) 45%, transparent);
   color: var(--info);
 }
+.command-badge-snippet {
+  border-color: color-mix(in oklch, var(--success) 45%, transparent);
+  color: var(--success);
+}
 .command-empty {
   padding: 8px;
   color: var(--muted-foreground);
@@ -6113,6 +6117,43 @@ body.resizing iframe {
 }
 .routine-dialog h2 {
   margin: 4px 0 14px;
+}
+/* "/snippets" (ADR 0035): the preview panel's editor, in a dialog. */
+.modal.snippets-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(860px, calc(100vw - 32px));
+  height: min(720px, 88dvh);
+  padding: 22px 24px 18px;
+  overflow: hidden;
+}
+.snippets-dialog h2 {
+  margin: 4px 0 6px;
+}
+.snippets-dialog .subtle {
+  margin: 0 32px 12px 0;
+  font-size: 13px;
+}
+.snippets-dialog .text-editor {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.snippets-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.snippets-error > span {
+  flex: 1 1 220px;
+}
+@media (max-width: 600px) {
+  .modal.snippets-dialog {
+    width: calc(100vw - 16px);
+    height: calc(100dvh - 16px);
+    padding: 16px 12px 12px;
+  }
 }
 .routine-form {
   display: flex;

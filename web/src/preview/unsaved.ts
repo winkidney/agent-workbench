@@ -1,8 +1,8 @@
-// The file being edited with changes not saved, if any (one editor at a
-// time): only its name, never its text. What would close the editor asks
-// first; so does leaving the page.
+// The files being edited with changes not saved, by editor (the preview
+// panel's, and the snippets dialog's over it): only their names, never their
+// text. What would close an editor asks first; so does leaving the page.
 
-let unsaved: string | null = null;
+const unsaved = new Map<symbol, string>();
 
 const onUnload = (e: BeforeUnloadEvent) => {
   e.preventDefault();
@@ -10,21 +10,29 @@ const onUnload = (e: BeforeUnloadEvent) => {
   e.returnValue = "";
 };
 
-export function markUnsaved(name: string | null) {
-  if (!!name === !!unsaved) {
-    unsaved = name;
-    return;
-  }
-  unsaved = name;
-  if (name) window.addEventListener("beforeunload", onUnload);
-  else window.removeEventListener("beforeunload", onUnload);
+// Marks (a name) or clears (null) one editor's unsaved changes; another
+// editor's mark stays.
+export function markUnsaved(editor: symbol, name: string | null) {
+  const before = unsaved.size > 0;
+  if (name) unsaved.set(editor, name);
+  else unsaved.delete(editor);
+  const after = unsaved.size > 0;
+  if (after && !before) window.addEventListener("beforeunload", onUnload);
+  if (before && !after) window.removeEventListener("beforeunload", onUnload);
 }
 
-// Whether what would close the editor may go ahead: nothing unsaved, or the
-// changes are to be discarded.
-export function mayLeave(): boolean {
-  if (!unsaved) return true;
-  if (!confirm(`Discard your unsaved changes to ${unsaved}?`)) return false;
-  markUnsaved(null);
+// Whether what would close the editor (or, without one, any editor) may go
+// ahead: nothing unsaved there, or the changes are to be discarded.
+export function mayLeave(editor?: symbol): boolean {
+  const names = editor
+    ? unsaved.has(editor)
+      ? [unsaved.get(editor)!]
+      : []
+    : [...unsaved.values()];
+  if (!names.length) return true;
+  if (!confirm(`Discard your unsaved changes to ${names.join(", ")}?`))
+    return false;
+  if (editor) markUnsaved(editor, null);
+  else for (const k of [...unsaved.keys()]) markUnsaved(k, null);
   return true;
 }

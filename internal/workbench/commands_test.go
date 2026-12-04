@@ -74,7 +74,7 @@ func TestCatalogMergesNativeAndWorkbenchCommands(t *testing.T) {
 	for _, c := range codex.Commands {
 		got[c.Name] = true
 	}
-	for _, want := range []string{"plan", "default", "compact", "review", "goal", "fork", "mcp", "diff", "new", "status", "skills", "quit"} {
+	for _, want := range []string{"plan", "default", "compact", "review", "goal", "fork", "mcp", "diff", "new", "status", "skills", "quit", "s", "snippets"} {
 		if !got[want] {
 			t.Fatalf("codex catalog lacks /%s", want)
 		}

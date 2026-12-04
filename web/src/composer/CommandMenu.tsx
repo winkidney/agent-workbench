@@ -6,7 +6,8 @@ const TIP_ID = "command-tip";
 // How long a row stays selected (by keys or the mouse) before its tooltip.
 const TIP_DELAY = 500;
 
-// The "/" command and "$" skill list above the composer.
+// The "/" command, "$" skill, "%" target and snippet list above the
+// composer.
 export function CommandMenu({
   kind,
   items,
@@ -15,7 +16,7 @@ export function CommandMenu({
   onPick,
   onHover,
 }: {
-  kind: "/" | "$" | "%";
+  kind: "/" | "$" | "%" | "snippet";
   items: Item[];
   active: number;
   loading: boolean;
@@ -27,6 +28,8 @@ export function CommandMenu({
   const [tip, setTip] = useState<{ item: Item; row: DOMRect } | null>(null);
   // Keyed by name: the list is rebuilt on every composer render.
   const selected = items[active]?.name;
+  // What a row's name is shown after: snippets are listed by name alone.
+  const prefix = kind === "snippet" ? "" : kind;
   useEffect(() => {
     setTip(null);
     const row = list.current?.querySelector<HTMLElement>(
@@ -46,7 +49,13 @@ export function CommandMenu({
       className="command-menu"
       role="listbox"
       aria-label={
-        kind === "/" ? "Commands" : kind === "$" ? "Skills" : "Send to"
+        kind === "/"
+          ? "Commands"
+          : kind === "$"
+            ? "Skills"
+            : kind === "snippet"
+              ? "Snippets"
+              : "Send to"
       }
       // The tooltip is placed for where the row was.
       onScroll={() => setTip(null)}
@@ -60,7 +69,9 @@ export function CommandMenu({
               ? "No matching command"
               : kind === "$"
                 ? "No matching skill"
-                : "No matching assistant or session"}
+                : kind === "snippet"
+                  ? "No matching snippet · /snippets adds one"
+                  : "No matching assistant or session"}
         </div>
       )}
       {items.map((it, i) => (
@@ -77,7 +88,7 @@ export function CommandMenu({
           onClick={() => onPick(it)}
         >
           <span className="command-name">
-            {kind}
+            {prefix}
             {it.name}
           </span>
           {/* Always present, so the columns line up across rows. */}
@@ -93,7 +104,7 @@ export function CommandMenu({
           )}
         </button>
       ))}
-      {tip && createPortal(<Tip kind={kind} {...tip} />, document.body)}
+      {tip && createPortal(<Tip kind={prefix} {...tip} />, document.body)}
     </div>
   );
 }

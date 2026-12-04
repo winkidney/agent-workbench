@@ -10,7 +10,7 @@ export type Command = {
   kind: "command" | "skill";
   source: "native" | "workbench";
   // Done by the page itself.
-  action?: "new" | "status" | "skills";
+  action?: "new" | "status" | "skills" | "snippet" | "snippets";
 };
 export type Skill = { name: string; description?: string; path?: string };
 export type Catalog = { commands: Command[]; skills: Skill[] };
@@ -47,7 +47,10 @@ export type Item = {
   name: string;
   hint?: string;
   description?: string;
-  badge: "skill" | "command" | "workbench" | "assistant" | "session";
+  badge:
+    "skill" | "command" | "workbench" | "assistant" | "session" | "snippet";
+  // A snippet's text: picking it replaces the message with this.
+  insert?: string;
 };
 
 function rank(query: string, name: string, aliases: string[] = []) {
