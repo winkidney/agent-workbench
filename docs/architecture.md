@@ -134,6 +134,7 @@ The interface uses a JSON API under `/api/`. Main endpoints:
 | `POST /api/routines/{id}/approve`, `…/dismiss` | Answer every waiting run at once: approved, one hand-off with the others merged ([ADR 0027](adr/0027-an-assistants-routine-work-takes-turns.md)) |
 | `POST /api/routines/{id}/runs/{run}/start` | Send a held run now, past its assistant's lane (ADR 0027) |
 | `POST /api/routines/{id}/seen` | The user saw the routine's report: its unseen reports stop counting ([ADR 0029](adr/0029-routine-replies-are-reports.md)) |
+| `GET /api/snippets`, `PUT /api/snippets?stamp=` | The snippets file `shared/wiki/snippets.md` of the repository of assistants (`{text, stamp, exists, path}`; a template while missing); save it over the version read, or create it with `stamp=new`; inside the repository after links, UTF-8 up to 1 MB ([ADR 0035](adr/0035-snippets-in-the-composer.md)) |
 | `GET /api/routines/{id}/preview` | The text of the file a routine's `preview` names, inside its assistant's folder, up to 1 MB ([ADR 0023](adr/0023-the-preview-is-read-before-approve.md)) |
 | `GET/POST /api/assistants`, `POST /api/assistants/setup` | Assistants (`{root, assistants}`); add one (`{name, dir, agent, sessions}`); set up the repository (`{root, agent}`) |
 | `PATCH /api/assistants/settings`, `POST /api/assistants/main/welcome`, `POST /api/assistants/github`, `POST /api/assistants/sync` | The language; the welcome again; make a private GitHub repository for the assistants; push now ([ADR 0014](adr/0014-moss-welcomes-one-template.md)) |

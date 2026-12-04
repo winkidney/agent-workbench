@@ -34,6 +34,7 @@ The title comes from the first message until the CLI names the session; rename i
 | Esc | | interrupt the turn |
 | Tab | fill in the suggested next message (empty prompt) | |
 | `/`, `$` | open the command or skill list | |
+| `/s ` | open your snippets; the one you pick replaces the message | |
 
 **Steering.** A message sent during a turn goes into that turn and is marked *Steered*:
 - **Codex** adds it to the active turn (`turn/steer`); the model reads it at its next step.
@@ -60,9 +61,25 @@ Commands (`/…`) cannot steer; they run after the turn. If an approval is pendi
 Type `/` or `$` to open a list that filters as you type (prefix matches first, aliases included). Use ↑/↓ to choose, Tab or Enter to complete, Esc to close.
 
 - **Both agents:** `/plan [task]` and `/default [task]` switch plan mode (and send the task if given); `/model`, `/effort`, `/permissions` and `/fast` change the matching setting.
+- **Both:** `/s` and `/snippets` insert and edit your [snippets](#snippets), on the page; they are never sent to the agent.
 - **Both:** `/fork` copies the conversation into a new session and opens it. The fork runs in its own engine, so it can be used at once and the source session keeps working; a goal comes along but waits for your first message there. A Claude fork's conversation is copied with its first message.
 - **Claude:** the list is Claude Code's own command list (terminal-only commands left out). Commands are sent as text and run by the CLI; output of local commands such as `/context` is shown formatted. A `$skill` goes at the start of a message and is sent as `/skill`.
 - **Codex:** skills come from the CLI; `$skill` can appear anywhere, several times. The Codex TUI commands that make sense here are mapped to the app-server: `/compact`, `/review [instructions]`, `/goal [<objective>|clear|edit|pause|resume]`, `/rename`, `/fork`, `/mcp`, `/diff`, `/quit`; `/new`, `/status`, `/usage` and `/skills` are handled by the page. Unknown commands are refused rather than sent to the model; start with `//` to send a literal `/`.
+
+### Snippets
+
+Short prompts you reuse, kept in your wiki as `shared/wiki/snippets.md` in the repository of assistants ([ADR 0035](adr/0035-snippets-in-the-composer.md)):
+
+```markdown
+## review
+> Strict review, most severe first
+Review the current changes. List only problems you can show, most severe first, with file:line.
+```
+
+- Each `## name` is a snippet; an optional `> ` line under it describes it; the rest of the section is the text.
+- **Use one:** type `/s ` and part of its name, description or text; ↑/↓ choose, Enter or Tab replaces the message with it, and you edit it before sending. `/s` alone opens the list. A `/s` message is never sent to the agent. It works in sessions, on the new-session page and on an assistant's page.
+- **Add, change or remove:** `/snippets` opens the file in the text editor (in a dialog); Ctrl+S saves it. A missing file opens as a template, and saving creates it. You can also ask Moss to save a snippet. Saved changes are committed by Moss's evening repository sync.
+- Both commands work for Claude and Codex sessions, and need the repository of assistants.
 
 ### Goals
 
