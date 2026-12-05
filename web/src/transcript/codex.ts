@@ -251,6 +251,12 @@ function item(
   const id = text(it.id);
   if (!id) return;
   const type = text(it.type);
+  if (
+    !completed &&
+    !ctx.history &&
+    (type === "userMessage" || type === "agentMessage" || type === "reasoning")
+  )
+    d.cutOff(id);
   switch (type) {
     case "userMessage": {
       const parts = list(it.content).map(record);
@@ -298,6 +304,7 @@ function item(
           kind: "assistant",
           text: body || undefined,
           streaming: !completed,
+          cutOff: completed && d.get(id)?.cutOff ? false : undefined,
           questions,
         });
       return;

@@ -1017,3 +1017,94 @@ describe("goal changes in Codex history", () => {
     expect(texts).toEqual(["Goal set: ship it", "Usage limits reset in 2h"]);
   });
 });
+
+// Codex drops the reply it is writing when a message comes into its turn
+// (a steer): no item/completed comes, and no record keeps it.
+describe("Codex replies cut off by a steer", () => {
+  const live = { agent: "codex" as const, history: false };
+  const native = (method: string, item: Record<string, unknown>) =>
+    ev("native", { method, params: { item } });
+  const delta = (item: string, t: string) =>
+    ev("delta", { item, text: t, channel: "assistant" });
+  const user = (id: string, text: string) => ({
+    id,
+    type: "userMessage",
+    content: [{ type: "text", text }],
+  });
+  const reply = (id: string, text = "") => ({ id, type: "agentMessage", text });
+  const steered = () =>
+    applyEvents(
+      emptyState(),
+      [
+        native("item/completed", user("u1", "walk")),
+        native("item/started", reply("m1")),
+        delta("m1", "Done: [new](sandbox:/home/x/dungeon-g"),
+        native("item/started", user("u2", "add an outline")),
+        native("item/completed", user("u2", "add an outline")),
+        native("item/started", reply("m2")),
+        delta("m2", "I will"),
+        native("item/completed", reply("m2", "I will add it.")),
+      ],
+      live,
+    );
+  it("stops the reply, keeps its text and marks it", () => {
+    const s = steered();
+    const m1 = s.blocks.get("m1")!;
+    expect(m1.streaming).toBe(false);
+    expect(m1.cutOff).toBe(true);
+    expect(m1.text).toBe("Done: [new](sandbox:/home/x/dungeon-g");
+    const m2 = s.blocks.get("m2")!;
+    expect(m2.streaming).toBe(false);
+    expect(m2.cutOff).toBeFalsy();
+    expect(blocks(s).some((b) => b.streaming)).toBe(false);
+  });
+  it("takes the mark back when the reply goes on after all", () => {
+    let s = applyEvents(
+      emptyState(),
+      [
+        native("item/started", reply("m1")),
+        delta("m1", "half"),
+        native("item/started", user("u2", "more")),
+      ],
+      live,
+    );
+    expect(s.blocks.get("m1")!.cutOff).toBe(true);
+    s = applyEvents(s, [delta("m1", " and the rest")], live);
+    expect(s.blocks.get("m1")!.streaming).toBe(true);
+    expect(s.blocks.get("m1")!.cutOff).toBe(false);
+    s = applyEvents(
+      s,
+      [native("item/completed", reply("m1", "half and the rest"))],
+      live,
+    );
+    expect(s.blocks.get("m1")!.streaming).toBe(false);
+    expect(s.blocks.get("m1")!.cutOff).toBe(false);
+  });
+  it("stays where it was when the record replaces the live view", () => {
+    const s = steered();
+    const tail = fromHistory(
+      [
+        native("item/completed", user("u1", "walk")),
+        native("item/completed", user("u2", "add an outline")),
+        native("item/completed", reply("m2", "I will add it.")),
+      ],
+      "codex",
+      false,
+    );
+    const merged = reconcile(s, tail);
+    expect(merged).not.toBeNull();
+    expect(merged!.keys).toEqual(["u1", "m1", "u2", "m2"]);
+    expect(merged!.blocks.get("m1")!.cutOff).toBe(true);
+  });
+  it("cuts nothing off when reading history", () => {
+    const s = fromHistory(
+      [
+        native("item/started", reply("m1", "partial")),
+        native("item/started", user("u2", "more")),
+      ],
+      "codex",
+      false,
+    );
+    expect(s.blocks.get("m1")?.cutOff).toBeFalsy();
+  });
+});

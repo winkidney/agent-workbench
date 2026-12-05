@@ -296,6 +296,14 @@ p {
 .row.assistant:is(:hover, :focus-within):has(.row-actions) > .mark {
   visibility: hidden;
 }
+.row.assistant.cut-off .body > :not(.cut-off-note, .row-actions) {
+  opacity: 0.7;
+}
+.cut-off-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
 .caret {
   display: inline-block;
   width: 7px;

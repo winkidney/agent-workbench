@@ -100,6 +100,9 @@ export type Block = {
   steerId?: string;
   waiting?: boolean;
   canSendNow?: boolean;
+  // Codex: a reply it dropped while writing it, when a message came into
+  // its turn (a steer); no record keeps it (codex.ts).
+  cutOff?: boolean;
 };
 
 export type Agent = "claude" | "codex";

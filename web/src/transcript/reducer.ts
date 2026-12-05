@@ -178,6 +178,19 @@ export class Draft {
       }
     return undefined;
   }
+  // Codex writes one item at a time: one that starts while a reply is still
+  // being written means that reply was dropped (a steer came in). It stops
+  // streaming and keeps its text, marked cut off; a thought just stops.
+  cutOff(except: string) {
+    for (const k of this.keys) {
+      const b = this.blocks.get(k)!;
+      if (k === except || !b.streaming || b.parent) continue;
+      if (b.kind === "assistant")
+        this.blocks.set(k, { ...b, streaming: false, cutOff: true });
+      else if (b.kind === "thinking")
+        this.blocks.set(k, { ...b, streaming: false });
+    }
+  }
   // End-of-turn cleanup: nothing keeps spinning after the engine went idle.
   settle(status: "interrupted" | "ok" = "interrupted") {
     for (const k of this.keys) {
@@ -291,6 +304,8 @@ export function applyEvent(d: Draft, e: WorkbenchEvent, ctx: Context) {
         kind: old?.kind ?? channel,
         text: (old?.text ?? "") + text(data.text),
         streaming: true,
+        // Still being written after all: not cut off.
+        cutOff: old?.cutOff ? false : undefined,
         parent: text(data.parent) || undefined,
       });
       return;
@@ -442,9 +457,10 @@ export function settled(s: State): State {
 // Returns null when the tail does not yet contain the latest live record.
 export function reconcile(s: State, tail: State): State | null {
   const live = s.keys.slice(s.liveStart);
+  // (A reply Codex cut off is in no record: not one to wait for.)
   const lastNative = [...live].reverse().find((k) => {
     const b = s.blocks.get(k)!;
-    return !b.local && !b.streaming && !k.startsWith("s:");
+    return !b.local && !b.streaming && !b.cutOff && !k.startsWith("s:");
   });
   if (lastNative && !tail.blocks.has(lastNative)) return null;
   const prefix = s.keys.slice(0, s.liveStart);
@@ -475,7 +491,7 @@ export function reconcile(s: State, tail: State): State | null {
   for (let i = 0; i < live.length; i++) {
     const b = s.blocks.get(live[i])!;
     if (tail.blocks.has(b.key)) continue;
-    if (!b.streaming && (!b.local || b.kind === "user")) continue;
+    if (!b.streaming && !b.cutOff && (!b.local || b.kind === "user")) continue;
     if (
       b.kind === "notice" &&
       recorded.some((t) => b.text === t || !!b.text?.startsWith(t + "\n"))

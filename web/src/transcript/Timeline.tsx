@@ -529,12 +529,24 @@ function AssistantRow({ block, ask }: RowProps) {
       </div>
     );
   return (
-    <div className={"row assistant" + (block.streaming ? " streaming" : "")}>
+    <div
+      className={
+        "row assistant" +
+        (block.streaming ? " streaming" : "") +
+        (block.cutOff ? " cut-off" : "")
+      }
+    >
       <span className="mark">●</span>
       <div className="body">
         <Markdown text={block.text ?? ""} streaming={block.streaming} />
         {block.streaming && <span className="caret" aria-hidden />}
-        {!block.streaming && <Mentions text={block.text} />}
+        {/* Codex dropped it half written: its paths may be cut too. */}
+        {block.cutOff && (
+          <p className="cut-off-note">
+            Cut off: a new message came in and Codex dropped this reply.
+          </p>
+        )}
+        {!block.streaming && !block.cutOff && <Mentions text={block.text} />}
         {!block.streaming && block.text && (
           <div className="row-actions">
             <CopyButton text={block.text} label="Copy message" />
