@@ -14,6 +14,7 @@ import {
   PenLine,
   Pencil,
   Redo2,
+  RotateCcw,
   Square,
   Type,
   Undo2,
@@ -51,6 +52,7 @@ import {
   type Tool,
 } from "./markup";
 import { MarkLayer } from "./MarkLayer";
+import { animated, dataBytes, restart } from "./animated";
 
 const TOOLS: { tool: Tool; label: string; Icon: typeof Hand }[] = [
   { tool: "move", label: "Move", Icon: Hand },
@@ -111,9 +113,16 @@ export function MediaViewer({
   // The server's refusal status, when it refused the image.
   const [status, setStatus] = useState(0);
   // What the <img> shows: the item's address, or a fresh copy of it.
+  // Each showing has an address of its own, so an animation that plays a
+  // set number of times starts again (animated.ts).
+  // (A data: image gets its address from the effect below, once.)
   const [shown, setShown] = useState<string | null>(() =>
-    fresh(item) ? null : item.src,
+    fresh(item) || item.src.startsWith("data:") ? null : item.src,
   );
+  // It has more than one frame: Play again is offered.
+  const [moving, setMoving] = useState(false);
+  // Play again keeps the zoom: the new <img> does not fit itself.
+  const keepView = useRef(false);
   const [editing, setEditing] = useState(false);
   const [tool, setTool] = useState<Tool>("rect");
   const [color, setColor] = useState(COLORS[0].value);
@@ -161,6 +170,11 @@ export function MediaViewer({
   const toFit = () => natural && setView(fit(stageSize(), natural));
   const toActual = () => natural && setView(centered(stageSize(), natural, 1));
   const go = (d: number) => setAt((i) => step(i, d, items.length));
+  const replay = () => {
+    if (!shown?.startsWith("data:")) return;
+    keepView.current = true;
+    setShown(restart(shown));
+  };
   const say = (text: string) => {
     setNotice(text);
     clearTimeout(noticeTimer.current);
@@ -215,10 +229,14 @@ export function MediaViewer({
   // images), let go with the viewer. The browser would otherwise reuse an
   // image it holds under the same address.
   useEffect(() => {
+    keepView.current = false;
     if (!fresh(item)) {
-      setShown(item.src);
+      const bytes = item.kind === "image" ? dataBytes(item.src) : null;
+      setMoving(!!bytes && animated(bytes));
+      setShown(restart(item.src));
       return;
     }
+    setMoving(false);
     setShown(null);
     const control = new AbortController();
     fetch(item.src, { cache: "no-cache", signal: control.signal })
@@ -229,9 +247,11 @@ export function MediaViewer({
         }
         return r.blob();
       })
-      .then(dataUrl)
-      .then((url) => {
-        if (!control.signal.aborted) setShown(url);
+      .then((b) => Promise.all([dataUrl(b), b.slice(0, 1 << 20).arrayBuffer()]))
+      .then(([url, head]) => {
+        if (control.signal.aborted) return;
+        setMoving(animated(new Uint8Array(head)));
+        setShown(restart(url));
       })
       .catch(() => {
         if (!control.signal.aborted) setFailed(true);
@@ -349,6 +369,7 @@ export function MediaViewer({
           else if (e.key === "-") zoomBy(0.8);
           else if (e.key === "0") toFit();
           else if (e.key === "1") toActual();
+          else if ((e.key === "r" || e.key === "R") && moving) replay();
         }
       }}
     >
@@ -395,6 +416,18 @@ export function MediaViewer({
         <div className="viewer-actions">
           {item.kind === "image" && (
             <>
+              {moving && (
+                <button
+                  type="button"
+                  title="Play the animation again (R)"
+                  aria-label="Play again"
+                  disabled={!shown}
+                  onClick={replay}
+                >
+                  <RotateCcw size={15} />
+                  <span>Play again</span>
+                </button>
+              )}
               <button
                 type="button"
                 title={local ? "Mark up this image" : notLocal}
@@ -714,7 +747,8 @@ export function MediaViewer({
                 const img = e.currentTarget;
                 const n = { w: img.naturalWidth, h: img.naturalHeight };
                 setNatural(n);
-                setView(fit(stageSize(), n));
+                if (keepView.current) keepView.current = false;
+                else setView(fit(stageSize(), n));
               }}
               onError={() => setFailed(true)}
             />
