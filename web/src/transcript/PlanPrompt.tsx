@@ -5,7 +5,8 @@ import { useEnv } from "./media";
 
 // The choices Codex's own client offers when a plan-mode turn ends with a
 // plan: implement it here (leaving plan mode), implement it in a new session
-// that starts from the plan alone, or keep planning.
+// that starts from the plan alone, or keep planning. Antigravity's handed-back
+// plans get them too.
 export function PlanPrompt({ plan }: { plan: string }) {
   const env = useEnv();
   const [selected, setSelected] = useState(0);
@@ -27,7 +28,7 @@ export function PlanPrompt({ plan }: { plan: string }) {
       label: "Yes, clear context and implement",
       hint: "new session with this plan",
     },
-    { label: "No, stay in Plan mode", hint: "continue planning with Codex" },
+    { label: "No, stay in Plan mode", hint: "continue planning" },
   ];
   const choose = async (i: number) => {
     setSelected(i);

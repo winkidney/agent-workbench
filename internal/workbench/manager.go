@@ -402,6 +402,32 @@ func checkMessage(text string, images []string) error {
 	return nil
 }
 
+// Outgoing is the text a message gives the session's agent, and whether
+// anything goes at all; a page waits for that text's echo.
+func (m *Manager) Outgoing(id, text string) (string, bool) {
+	// As send does: a session not loaded yet has its goal in the store.
+	if m.findUnlocked(id) == nil {
+		_ = m.Attach(id)
+	}
+	m.mu.Lock()
+	r := m.find(id)
+	agent := ""
+	if r != nil {
+		agent = r.session.Agent
+	}
+	m.mu.Unlock()
+	return m.outgoing(id, agent, text)
+}
+
+// outgoing rewrites what an agent has no command for: Antigravity's
+// "/goal clear" (agy_markers.go).
+func (m *Manager) outgoing(id, agent, text string) (string, bool) {
+	if agent == "agy" {
+		return m.agyGoalOutgoing(id, text)
+	}
+	return text, true
+}
+
 // SendWith sends a message with the images added in the page.
 func (m *Manager) SendWith(id, text string, images []string) error {
 	return m.send(id, text, images, "")
@@ -425,11 +451,9 @@ func (m *Manager) send(id, text string, images []string, routine string) error {
 	if err != nil {
 		return err
 	}
-	if agent == "agy" {
-		var sent bool
-		if text, sent = m.agyGoalOutgoing(id, text); !sent {
-			return nil
-		}
+	var sent bool
+	if text, sent = m.outgoing(id, agent, text); !sent {
+		return nil
 	}
 	pics, err := m.uploads.Read(images)
 	if err != nil {

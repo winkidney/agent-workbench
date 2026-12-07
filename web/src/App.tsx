@@ -712,7 +712,7 @@ export default function App() {
           }
         }
       }
-      const res = await api<{ session?: string } | null>(
+      const res = await api<{ session?: string; sent?: string } | null>(
         "sessions/" + active + "/" + action,
         "POST",
         body,
@@ -1256,6 +1256,14 @@ export default function App() {
       });
     try {
       const res = await act("send", { text, queue, images, files });
+      // The agent got other text (Antigravity's "/goal clear" asks it to
+      // cancel the goal), or none: wait for that echo, or for nothing.
+      if (typeof res?.sent === "string") {
+        const sent = res.sent;
+        setSending((s) =>
+          s?.session === current.id ? (sent ? { ...s, text: sent } : null) : s,
+        );
+      }
       // A Claude fork became its own session with this message: follow it.
       if (res?.session && res.session !== current.id) {
         setSending(null);

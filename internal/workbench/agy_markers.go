@@ -50,13 +50,26 @@ func (m *Manager) agyGoalOutgoing(id, text string) (out string, sent bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r := m.find(id)
-	if r != nil && r.goal != nil && r.goal.Status == "active" {
-		return agyGoalCancel, true
+	if r == nil {
+		return "", false
 	}
-	if r != nil && r.goal != nil {
+	if g := m.agyGoal(r); g != nil && g.Status == "active" {
+		return agyGoalCancel, true
+	} else if g != nil {
 		m.setGoal(r, nil)
 	}
 	return "", false
+}
+
+// agyGoal is the session's goal (m.mu held), restored from the store when
+// the workbench restarted during it: agy keeps no goal state to ask for.
+func (m *Manager) agyGoal(r *runtime) *Goal {
+	if r.goal == nil {
+		var g *Goal
+		m.store.readSetting("goal:"+r.session.ID, &g)
+		r.goal = g
+	}
+	return r.goal
 }
 
 // agyGoalSending records what a message does to the goal as its turn
@@ -78,15 +91,16 @@ func (m *Manager) agyGoalSending(r *runtime, text string) {
 func (m *Manager) agyGoalTurnEnded(r *runtime, usage map[string]any) {
 	cancelling := r.agyGoalCancelling
 	r.agyGoalCancelling = false
-	if r.goal == nil || r.goal.Status != "active" {
+	if g := m.agyGoal(r); g == nil || g.Status != "active" {
 		return
 	}
 	marker := ""
 	if found := agyGoalMarker.FindAllStringSubmatch(r.reply, -1); len(found) > 0 {
 		marker = found[len(found)-1][1]
 	}
+	// No notice: the request and agy's reply say it, the bar goes, and a
+	// notice would sit apart from agy's own records of the turn.
 	if marker == "CANCELLED" || cancelling {
-		m.emit(r.session.ID, "notice", map[string]any{"text": "Goal cancelled"})
 		m.setGoal(r, nil)
 		return
 	}

@@ -1133,11 +1133,22 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			} else if err == nil {
+				// The page shows the message until its echo: tell it when
+				// the agent gets other text, or none ("sent": "").
+				sent, ok := m.Outgoing(id, v.Text)
+				if !ok {
+					writeJSON(w, map[string]any{"ok": true, "sent": ""})
+					return
+				}
 				pending := m.pendingFork(id)
-				if err = m.SendWith(id, v.Text, v.Images); err == nil && pending {
+				if err = m.SendWith(id, sent, v.Images); err == nil && pending {
 					// A Claude fork becomes its native session with this
 					// message: the page follows it there.
 					writeJSON(w, map[string]any{"ok": true, "session": m.forkedAs(id)})
+					return
+				}
+				if err == nil && sent != v.Text {
+					writeJSON(w, map[string]any{"ok": true, "sent": sent})
 					return
 				}
 			}

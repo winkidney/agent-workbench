@@ -1522,8 +1522,26 @@ func TestAgyGoalCancelAndPlanHandback(t *testing.T) {
 	if g, _ := turn(id, "/goal again"); g == nil || g.Status != "active" {
 		t.Fatalf("second goal: %+v", g)
 	}
+	// What the page waits to see echoed: the cancel request while a goal
+	// runs, nothing once it is over, other text as typed.
+	if out, ok := m.Outgoing(id, "/goal clear"); out != agyGoalCancel || !ok {
+		t.Fatalf("Outgoing during a goal: %q %v", out, ok)
+	}
+	// After a workbench restart the goal is only in the store.
+	m.mu.Lock()
+	m.find(id).goal = nil
+	m.mu.Unlock()
+	if out, ok := m.Outgoing(id, "/goal clear"); out != agyGoalCancel || !ok {
+		t.Fatalf("Outgoing for a stored goal: %q %v", out, ok)
+	}
 	if g, _ := turn(id, "say stop"); g != nil {
 		t.Fatalf("GOAL_CANCELLED should end the goal: %+v", g)
+	}
+	if out, ok := m.Outgoing(id, "/goal clear"); out != "" || ok {
+		t.Fatalf("Outgoing with no goal: %q %v", out, ok)
+	}
+	if out, ok := m.Outgoing(id, "hello"); out != "hello" || !ok {
+		t.Fatalf("Outgoing of a plain message: %q %v", out, ok)
 	}
 	mu.Lock()
 	if prompts[1] != agyGoalCancel {
