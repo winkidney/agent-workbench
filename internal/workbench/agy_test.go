@@ -808,3 +808,68 @@ done
 		t.Fatalf("externally held session spawned ACP or failed: spawns=%d err=%v page=%+v", spawns, err, extPage)
 	}
 }
+
+func TestAgyDeltaSegmentItemIDs(t *testing.T) {
+	m, _ := fixture(t)
+	s, err := m.Create("agy", t.TempDir(), "seg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	r := m.sessions[s.ID]
+	gen := r.generation
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "init", "result": map[string]any{"protocolVersion": 1}})
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "session", "result": map[string]any{"sessionId": "seg-1"}})
+	sid := "agy:seg-1"
+
+	upd := func(u map[string]any) {
+		m.receive(sid, gen, map[string]any{
+			"jsonrpc": "2.0",
+			"method":  "session/update",
+			"params":  map[string]any{"sessionId": "seg-1", "update": u},
+		})
+	}
+	// Thinking (2 chunks) -> Reply -> Thinking -> Tool -> Thinking.
+	upd(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "t1a"}})
+	upd(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "t1b"}})
+	upd(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "r1"}})
+	upd(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "t2"}})
+	upd(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "tc-1", "name": "read_file", "status": "in_progress"})
+	upd(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "t3"}})
+	m.receive(sid, gen, map[string]any{"jsonrpc": "2.0", "id": "turn:1", "result": map[string]any{"stopReason": "end_turn"}})
+
+	rows, err := m.store.db.Query(`SELECT data FROM events WHERE session=? AND kind='delta' ORDER BY seq`, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	type dRow struct {
+		Item    string `json:"item"`
+		Channel string `json:"channel"`
+		Text    string `json:"text"`
+	}
+	var got []dRow
+	for rows.Next() {
+		var raw string
+		_ = rows.Scan(&raw)
+		var d dRow
+		_ = json.Unmarshal([]byte(raw), &d)
+		got = append(got, d)
+	}
+	want := []dRow{
+		{Item: "delta:agy:1", Channel: "thinking", Text: "t1at1b"},
+		{Item: "delta:agy:2", Channel: "text", Text: "r1"},
+		{Item: "delta:agy:3", Channel: "thinking", Text: "t2"},
+		{Item: "delta:agy:4", Channel: "thinking", Text: "t3"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("delta[%d]=%+v want %+v", i, got[i], want[i])
+		}
+	}
+}

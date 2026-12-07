@@ -161,4 +161,59 @@ describe("agy transcript adapter", () => {
       "assistant",
     ]);
   });
+
+  it("preserves order across thinking -> reply -> thinking using segmented delta item ids", () => {
+    const s = applyEvents(
+      emptyState(),
+      [
+        ev(1, "user", { text: "Explain" }),
+        ev(2, "delta", { item: "delta:agy:1", channel: "thinking", text: "First thought" }),
+        ev(3, "delta", { item: "delta:agy:2", channel: "text", text: "Partial reply" }),
+        ev(4, "delta", { item: "delta:agy:3", channel: "thinking", text: "Second thought" }),
+        ev(5, "status", { status: "idle" }),
+      ],
+      { agent: "agy", history: false },
+    );
+    const blocks = blocksOf(s);
+    expect(blocks.map((b) => [b.kind, b.text])).toEqual([
+      ["user", "Explain"],
+      ["thinking", "First thought"],
+      ["assistant", "Partial reply"],
+      ["thinking", "Second thought"],
+    ]);
+
+    const hist = fromHistory(
+      [
+        ev(0, "native", {
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: "conv-1",
+            update: {
+              sessionUpdate: "user_message_chunk",
+              historyIndex: 0,
+              content: { type: "text", text: "Explain" },
+            },
+          },
+        }),
+        ev(0, "native", {
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: "conv-1",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              historyIndex: 1,
+              content: { type: "text", text: "Partial reply" },
+            },
+          },
+        }),
+      ],
+      "agy",
+      false,
+    );
+    const merged = reconcile(s, hist);
+    expect(merged).not.toBeNull();
+    expect(blocksOf(merged!).map((b) => b.kind)).toEqual(["user", "assistant"]);
+  });
 });

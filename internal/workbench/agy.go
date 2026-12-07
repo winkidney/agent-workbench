@@ -289,6 +289,7 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 			}
 			return
 		case strings.HasPrefix(id, "turn:"):
+			r.agyDeltaChan = ""
 			m.flushDelta(r)
 			failed := false
 			if v["error"] != nil {
@@ -391,6 +392,22 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 
 func (m *Manager) agyCommandsKey(cwd string) string {
 	return "agy-commands:" + m.cacheKey("agy") + ":" + cwd
+}
+
+// agyDeltaItem assigns a per-segment item id ("delta:agy:<n>") to Antigravity
+// streaming deltas so channel transitions (thinking -> reply -> thinking) and
+// interleaved tool calls create separate blocks in chronological order while
+// preserving the "delta:" key prefix expected by history reconciliation.
+func agyDeltaItem(r *runtime, d delta) delta {
+	if r == nil || r.session.Agent != "agy" || d.Item != "" {
+		return d
+	}
+	if r.agyDeltaChan != d.Channel {
+		r.agyDeltaSeg++
+		r.agyDeltaChan = d.Channel
+	}
+	d.Item = fmt.Sprintf("delta:agy:%d", r.agyDeltaSeg)
+	return d
 }
 
 // recordAgyTurnUsageLocked records token counts returned by ACP session/prompt

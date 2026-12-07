@@ -593,8 +593,9 @@ func (m *Manager) sideReceive(parent *runtime, v map[string]any) bool {
 		}
 		switch d, class := classifyLive(v); class {
 		case liveDelta:
-			m.bufferDelta(sc.rt, d)
+			m.bufferDelta(sc.rt, agyDeltaItem(sc.rt, d))
 		case liveKeep:
+			sc.rt.agyDeltaChan = ""
 			m.flushDelta(sc.rt)
 			m.sideEmit(sc.ID, "native", boundJSON(v))
 		}

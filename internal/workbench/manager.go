@@ -52,6 +52,8 @@ type runtime struct {
 	previews              map[string]*Preview
 	buf                   delta
 	bufTimer              *time.Timer
+	agyDeltaSeg           int
+	agyDeltaChan          string
 	queue                 []queued
 	queuePaused           bool
 	interrupted           bool
@@ -700,8 +702,9 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 	r.last = time.Now()
 	switch d, class := classifyLive(v); class {
 	case liveDelta:
-		m.bufferDelta(r, d)
+		m.bufferDelta(r, agyDeltaItem(r, d))
 	case liveKeep:
+		r.agyDeltaChan = ""
 		m.flushDelta(r)
 		shown := v
 		// The same records as history shows (claude_records.go, ADR 0025).
