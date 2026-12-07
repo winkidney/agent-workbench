@@ -774,7 +774,8 @@ func probeAgyUsage(ctx context.Context, run agentRun, cwd string) (map[string]an
 }
 
 // agyCleanConversations deletes saved Antigravity conversations on disk via
-// `agy conversations clean --yes <id...>`.
+// `agy conversations clean --yes <id...>`, then their brain/<id> folders,
+// which clean leaves behind (transcripts, step outputs).
 func (m *Manager) agyCleanConversations(ids []string) error {
 	if len(ids) == 0 {
 		return nil
@@ -794,5 +795,20 @@ func (m *Manager) agyCleanConversations(ids []string) error {
 		}
 		return err
 	}
+	removeAgyBrains(m.catalog.AgyHome, ids)
 	return nil
+}
+
+// removeAgyBrains removes brain/<id> for each conversation id, skipping ids
+// that are not a plain folder name.
+func removeAgyBrains(home string, ids []string) {
+	if home == "" {
+		return
+	}
+	for _, id := range ids {
+		if id == "" || id == "." || id == ".." || filepath.Base(id) != id || strings.ContainsAny(id, `/\`) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(home, "brain", id))
+	}
 }

@@ -1110,3 +1110,23 @@ esac
 		t.Fatalf("a project agy has not run in should borrow /goal: %+v", cat.Commands)
 	}
 }
+
+func TestRemoveAgyBrainsOnlyRemovesNamedConversations(t *testing.T) {
+	home := t.TempDir()
+	for _, id := range []string{"c-1", "c-2"} {
+		logs := filepath.Join(home, "brain", id, ".system_generated", "logs")
+		if err := os.MkdirAll(logs, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(logs, "transcript.jsonl"), []byte("{}\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removeAgyBrains(home, []string{"c-1", "..", "", "../brain", "c-2/.system_generated"})
+	if _, err := os.Stat(filepath.Join(home, "brain", "c-1")); !os.IsNotExist(err) {
+		t.Fatalf("brain/c-1 should be removed, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(home, "brain", "c-2", ".system_generated", "logs", "transcript.jsonl")); err != nil {
+		t.Fatalf("brain/c-2 must stay: %v", err)
+	}
+}
