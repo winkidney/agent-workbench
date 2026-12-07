@@ -1195,7 +1195,15 @@ func (m *Manager) ReplyWithNotes(id, key, decision, message string, answers, ann
 		m.leavePlan(r, mode)
 	}
 	m.emit(r.session.ID, "approval_resolved", map[string]any{"id": key})
-	m.status(r, "running")
+	nextStatus := "running"
+	if len(r.pending) > 0 {
+		nextStatus = "waiting"
+	} else if r.session.Agent == "agy" && !r.turn {
+		// Post-turn background task/subagent wakeup: no session/prompt response
+		// is in flight, so do not strand the session in "running".
+		nextStatus = "idle"
+	}
+	m.status(r, nextStatus)
 	return nil
 }
 

@@ -386,8 +386,10 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 		update := obj(params["update"])
 		switch str(update["sessionUpdate"]) {
 		case "agent_message_chunk":
-			if txt := str(obj(update["content"])["text"]); txt != "" {
-				r.reply += txt
+			if r.turn {
+				if txt := str(obj(update["content"])["text"]); txt != "" {
+					r.reply += txt
+				}
 			}
 		case "session_info_update":
 			if title := str(update["title"]); title != "" {
@@ -412,11 +414,19 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 				}
 				r.context = ctx
 			}
+			if !r.turn {
+				r.agyDeltaChan = ""
+				m.flushDelta(r)
+				m.saveAgyTelemetryLocked(r)
+			}
 		case "available_commands_update":
 			cmds := asList(update["availableCommands"])
 			if len(cmds) > 0 {
 				m.store.cacheSet(m.agyCommandsKey(r.session.Cwd), cmds)
 			}
+		}
+		if !r.turn && len(r.pending) == 0 && r.session.Status == "waiting" {
+			m.status(r, "idle")
 		}
 	}
 }

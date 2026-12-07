@@ -949,3 +949,82 @@ func TestAgyIgnoresForeignSessionMessages(t *testing.T) {
 		t.Fatalf("expected auto-cancel reply for foreign permission request, got %+v", p.in)
 	}
 }
+
+func TestAgyPostTurnWakeupPermissionReturnsToIdle(t *testing.T) {
+	m, _ := fixture(t)
+	s, err := m.Create("agy", t.TempDir(), "Wake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	r := m.sessions[s.ID]
+	gen := r.generation
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "init", "result": map[string]any{"protocolVersion": 1}})
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "session", "result": map[string]any{"sessionId": "wake-1"}})
+	sid := "agy:wake-1"
+
+	// Turn 1 ends -> idle (r.turn == false).
+	m.mu.Lock()
+	r.turn = true
+	r.reply = "main answer"
+	m.mu.Unlock()
+	m.receive(sid, gen, map[string]any{"jsonrpc": "2.0", "id": "turn:1", "result": map[string]any{"stopReason": "end_turn"}})
+
+	// Post-turn background wakeup arrives with a reply, a tool call, and two permission prompts.
+	m.receive(sid, gen, map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/update",
+		"params": map[string]any{
+			"sessionId": "wake-1",
+			"update": map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "Background job done"},
+			},
+		},
+	})
+	m.receive(sid, gen, map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/update",
+		"params": map[string]any{
+			"sessionId": "wake-1",
+			"update": map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "bg-tc-1",
+				"name":          "run_command",
+				"status":        "in_progress",
+			},
+		},
+	})
+	for _, permID := range []string{"wake-perm-1", "wake-perm-2"} {
+		m.receive(sid, gen, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      permID,
+			"method":  "session/request_permission",
+			"params": map[string]any{
+				"sessionId": "wake-1",
+				"toolCall":  map[string]any{"toolCallId": "bg-tc-1", "kind": "execute"},
+				"options":   []any{map[string]any{"optionId": "allow_once", "kind": "allow_once"}},
+			},
+		})
+	}
+	if r.session.Status != "waiting" {
+		t.Fatalf("expected waiting status for post-turn approvals, got %q", r.session.Status)
+	}
+	if err := m.Reply(sid, "wake-perm-1", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r.session.Status != "waiting" {
+		t.Fatalf("expected waiting while second approval still pending, got %q", r.session.Status)
+	}
+	if err := m.Reply(sid, "wake-perm-2", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r.session.Status != "idle" {
+		t.Fatalf("expected idle after post-turn approvals resolved (not stranded in running), got %q", r.session.Status)
+	}
+	if r.reply != "" {
+		t.Fatalf("post-turn chunk polluted r.reply: %q", r.reply)
+	}
+}
