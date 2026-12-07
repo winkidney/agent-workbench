@@ -1357,3 +1357,81 @@ func TestAgyQuestionsArriveAsElicitation(t *testing.T) {
 		t.Fatalf("elicitation reply: %+v", reply)
 	}
 }
+
+func TestAgyPlanWithAutoAllowsCommandsButAsksForEdits(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	perm := func(id, kind string) map[string]any {
+		return map[string]any{"jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": map[string]any{
+			"sessionId": "conv-p",
+			"toolCall":  map[string]any{"toolCallId": "tc-" + id, "kind": kind, "title": kind},
+			"options":   []any{map[string]any{"kind": "allow_once", "optionId": "allow"}, map[string]any{"kind": "reject_once", "optionId": "deny"}},
+		}}
+	}
+	var proc *fakeAgyProc
+	m, err := NewManager(store, func(s Session, msg func(map[string]any), exit func(error)) (Process, error) {
+		proc = &fakeAgyProc{onInput: func(in map[string]any) {
+			id := in["id"]
+			switch str(in["method"]) {
+			case "initialize":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": 1}})
+			case "session/new":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessionId": "conv-p", "modes": map[string]any{"currentModeId": "plan"}}})
+			case "session/set_mode", "session/set_config_option":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+			case "session/prompt":
+				go func() {
+					msg(perm("p1", "execute"))
+					msg(perm("p2", "edit"))
+				}()
+			}
+		}}
+		return proc, nil
+	}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := m.CreateSession("agy", dir, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SetOptions(s.ID, Options{Mode: "plan", Permissions: "auto"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Send(s.ID, "plan it"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		m.mu.Lock()
+		r := m.find("agy:conv-p")
+		asked := false
+		if r != nil {
+			_, asked = r.pending["p2"]
+		}
+		m.mu.Unlock()
+		if asked {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the edit request should wait for the user")
+		}
+	}
+	m.mu.Lock()
+	_, commandAsked := m.find("agy:conv-p").pending["p1"]
+	m.mu.Unlock()
+	proc.mu.Lock()
+	allowed := ""
+	for _, in := range proc.inputs {
+		if str(in["id"]) == "p1" {
+			allowed = str(obj(obj(in["result"])["outcome"])["optionId"])
+		}
+	}
+	proc.mu.Unlock()
+	if commandAsked || allowed != "allow" {
+		t.Fatalf("plan+auto should allow the command itself: asked=%v reply=%q", commandAsked, allowed)
+	}
+}

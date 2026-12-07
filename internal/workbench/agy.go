@@ -63,6 +63,22 @@ func agyPermissionOptions(modeID string) (string, string) {
 	return "default", modeID
 }
 
+// agyPlanAutoAllows reports whether the workbench answers a permission
+// request itself (m.mu held). ACP has one mode, so Plan replaces the chosen
+// permissions, and agy's plan mode asks before every command, even "ls".
+// With Auto chosen, everything but a file change is allowed, as in auto mode.
+func (m *Manager) agyPlanAutoAllows(r *runtime, request map[string]any) bool {
+	o := m.options(r.session.ID)
+	if o.Mode != "plan" || o.Permissions != "auto" {
+		return false
+	}
+	switch str(obj(obj(request["params"])["toolCall"])["kind"]) {
+	case "edit", "delete", "move":
+		return false
+	}
+	return true
+}
+
 // agyModeID maps workbench Mode and Permissions to an ACP mode id.
 func agyModeID(o Options) string {
 	if o.Mode == "plan" {
@@ -370,6 +386,12 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 
 	// Agent-to-client requests (approvals and questions).
 	if v["id"] != nil && method != "" {
+		if method == "session/request_permission" && m.agyPlanAutoAllows(r, v) {
+			if rep, err := agyPermissionReply(v, "allow"); err == nil {
+				_ = r.proc.Input(rep)
+				return
+			}
+		}
 		if method == "session/request_permission" || method == "elicitation/create" {
 			key := fmt.Sprint(v["id"])
 			r.pending[key] = v
