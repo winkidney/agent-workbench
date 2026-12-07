@@ -425,6 +425,8 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 			cmds := asList(update["availableCommands"])
 			if len(cmds) > 0 {
 				m.store.cacheSet(m.agyCommandsKey(r.session.Cwd), cmds)
+				// The latest list from any project, for projects agy has not run in yet.
+				m.store.cacheSet(m.agyCommandsKey(""), cmds)
 			}
 		}
 		if !r.turn && len(r.pending) == 0 && r.session.Status == "waiting" {
@@ -433,7 +435,12 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 	}
 }
 
+// agyCommandsKey caches agy's slash commands per project; cwd "" is the
+// latest list from any project.
 func (m *Manager) agyCommandsKey(cwd string) string {
+	if cwd == "" {
+		cwd = "*"
+	}
 	return "agy-commands:" + m.cacheKey("agy") + ":" + cwd
 }
 

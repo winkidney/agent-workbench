@@ -462,6 +462,22 @@ func TestParseAgyModelsAndLogin(t *testing.T) {
 	if strings.Join(efforts, ",") != "low,high,xhigh" {
 		t.Fatalf("expected ordered efforts low,high,xhigh, got %v", efforts)
 	}
+	if str(first["defaultReasoningEffort"]) != "high" {
+		t.Fatalf("expected the first line's effort as default, got %+v", first)
+	}
+	if _, ok := obj(models[1])["defaultReasoningEffort"]; ok {
+		t.Fatalf("only the default model carries a default effort: %+v", models[1])
+	}
+	if got := agyDefaultEffort(models, "claude-opus-5-5"); got != "high" {
+		t.Fatalf("agy keeps the default effort on another model, got %q", got)
+	}
+	noHigh := parseAgyModels("gemini-4-neon-high  Gemini 4 Neon (High)\nclaude-x-low  Claude X (Low)\ngemini-pro-orchestrator  Orchestrator\n")
+	if got := agyDefaultEffort(noHigh, "claude-x"); got != "" {
+		t.Fatalf("unsupported default effort should stay empty, got %q", got)
+	}
+	if got := agyDefaultEffort(noHigh, "gemini-pro-orchestrator"); got != "" {
+		t.Fatalf("a model without efforts has no default effort, got %q", got)
+	}
 
 	if !versionLooksRight("agy", "1.5.25") || versionLooksRight("agy", "not-a-version") {
 		t.Fatal("unexpected versionLooksRight for agy")
@@ -1055,5 +1071,42 @@ func TestAgyPostTurnWakeupPermissionReturnsToIdle(t *testing.T) {
 	}
 	if r.reply != "" {
 		t.Fatalf("post-turn chunk polluted r.reply: %q", r.reply)
+	}
+}
+
+func TestAgyMetadataDefaultsEffortAndBorrowsCommands(t *testing.T) {
+	posixOnly(t)
+	m, _ := fixture(t)
+	dir := t.TempDir()
+	fakeAgy := script(t, filepath.Join(dir, "agy"), `
+case "$1" in
+  models) printf 'gemini-4-neon-high  Gemini 4 Neon (High)\ngemini-4-neon-low  Gemini 4 Neon (Low)\n' ;;
+  usage) printf '{}\n' ;;
+  *) printf 'agy 1.5.25\n' ;;
+esac
+`)
+	m.agents.Agy = AgentSetup{Path: fakeAgy}
+	other, fresh := filepath.Join(dir, "other"), filepath.Join(dir, "fresh")
+	if err := os.Mkdir(fresh, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmds := []any{map[string]any{"name": "goal", "description": "Run until the goal is done"}}
+	if err := m.store.cacheSet(m.agyCommandsKey(other), cmds); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.store.cacheSet(m.agyCommandsKey(""), cmds); err != nil {
+		t.Fatal(err)
+	}
+	meta := m.readMetadata("agy", fresh, true, false)
+	if meta.Defaults.Model != "gemini-4-neon" || meta.Defaults.Effort != "high" {
+		t.Fatalf("defaults = %+v, want gemini-4-neon at high (error %q, models %v)", meta.Defaults, meta.Error, meta.Models)
+	}
+	cat := buildCatalog("agy", meta)
+	found := false
+	for _, c := range cat.Commands {
+		found = found || (c.Name == "goal" && c.Source == "native")
+	}
+	if !found {
+		t.Fatalf("a project agy has not run in should borrow /goal: %+v", cat.Commands)
 	}
 }

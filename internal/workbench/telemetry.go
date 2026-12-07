@@ -331,8 +331,13 @@ func (m *Manager) readMetadata(agent, cwd string, refresh, usageOnly bool) metad
 			if result.Defaults.Model == "" && len(result.Models) > 0 {
 				result.Defaults.Model = str(obj(result.Models[0])["id"])
 			}
+			if result.Defaults.Effort == "" {
+				result.Defaults.Effort = agyDefaultEffort(result.Models, result.Defaults.Model)
+			}
 			var cmds []any
-			if m.store.cacheGet(m.agyCommandsKey(cwd), &cmds) {
+			// agy only reports its commands inside a session, so a project it
+			// has not run in yet borrows the list from another one.
+			if m.store.cacheGet(m.agyCommandsKey(cwd), &cmds) || m.store.cacheGet(m.agyCommandsKey(""), &cmds) {
 				result.Commands = cmds
 			}
 		}

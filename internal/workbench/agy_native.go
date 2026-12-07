@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -648,6 +649,7 @@ func parseAgyModels(raw string) []any {
 	}
 	order := []string{}
 	byID := map[string]*entry{}
+	defaultEffort := ""
 	clean := stripANSI(raw)
 	for _, line := range strings.Split(clean, "\n") {
 		// Spinner frames precede the first real line separated by \r.
@@ -679,6 +681,9 @@ func parseAgyModels(raw string) []any {
 			e = &entry{id: base, name: display, efforts: map[string]bool{}}
 			byID[base] = e
 			order = append(order, base)
+			if len(order) == 1 {
+				defaultEffort = effort
+			}
 		}
 		if effort != "" {
 			e.efforts[effort] = true
@@ -692,6 +697,12 @@ func parseAgyModels(raw string) []any {
 			"displayName": e.name,
 			"isDefault":   i == 0,
 		}
+		// The first line is the CLI default model at its default effort.
+		// agy keeps the effort across model switches, so other models have no
+		// default of their own.
+		if i == 0 && defaultEffort != "" {
+			m["defaultReasoningEffort"] = defaultEffort
+		}
 		if len(e.efforts) > 0 {
 			levels := make([]string, 0, len(e.efforts))
 			for lvl := range e.efforts {
@@ -703,6 +714,30 @@ func parseAgyModels(raw string) []any {
 		out = append(out, m)
 	}
 	return out
+}
+
+// agyDefaultEffort is the effort agy starts a session at: the CLI default
+// (the first model's), when the chosen model supports it.
+func agyDefaultEffort(models []any, model string) string {
+	if len(models) == 0 {
+		return ""
+	}
+	effort := str(obj(models[0])["defaultReasoningEffort"])
+	if effort == "" {
+		return ""
+	}
+	for _, raw := range models {
+		m := obj(raw)
+		if str(m["id"]) != model {
+			continue
+		}
+		levels, _ := m["supportedEffortLevels"].([]string)
+		if slices.Contains(levels, effort) {
+			return effort
+		}
+		return ""
+	}
+	return ""
 }
 
 func probeAgyModels(ctx context.Context, run agentRun, cwd string) ([]any, error) {
