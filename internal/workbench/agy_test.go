@@ -873,3 +873,79 @@ func TestAgyDeltaSegmentItemIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyIgnoresForeignSessionMessages(t *testing.T) {
+	m, p := fixture(t)
+	s, err := m.Create("agy", t.TempDir(), "Main Title")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	r := m.sessions[s.ID]
+	gen := r.generation
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "init", "result": map[string]any{"protocolVersion": 1}})
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "session", "result": map[string]any{"sessionId": "main-1"}})
+	sid := "agy:main-1"
+
+	// Late title update and text delta from a closed side-chat fork.
+	m.receive(sid, gen, map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/update",
+		"params": map[string]any{
+			"sessionId": "fork-closed",
+			"update":    map[string]any{"sessionUpdate": "session_info_update", "title": "Side Chat Title"},
+		},
+	})
+	m.receive(sid, gen, map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/update",
+		"params": map[string]any{
+			"sessionId": "fork-closed",
+			"update": map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "late fork text"},
+			},
+		},
+	})
+	// Late permission request from a closed fork must be auto-cancelled, not queued on main.
+	m.receive(sid, gen, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "fork-perm-9",
+		"method":  "session/request_permission",
+		"params": map[string]any{
+			"sessionId": "fork-closed",
+			"toolCall":  map[string]any{"toolCallId": "tc-x", "kind": "execute"},
+		},
+	})
+
+	m.mu.Lock()
+	m.flushDelta(r)
+	title := r.session.Title
+	pendingCount := len(r.pending)
+	status := r.session.Status
+	m.mu.Unlock()
+	if title != "Main Title" {
+		t.Fatalf("foreign session_info_update overwrote main title: %q", title)
+	}
+	if pendingCount != 0 || status != "idle" {
+		t.Fatalf("foreign permission polluted main session: pending=%d status=%s", pendingCount, status)
+	}
+	var deltaCount int
+	_ = m.store.db.QueryRow(`SELECT count(*) FROM events WHERE session=? AND kind='delta'`, sid).Scan(&deltaCount)
+	if deltaCount != 0 {
+		t.Fatalf("foreign delta leaked into main session: count=%d", deltaCount)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	cancelled := false
+	for _, msg := range p.in {
+		if str(msg["id"]) == "fork-perm-9" && str(obj(obj(msg["result"])["outcome"])["outcome"]) == "cancelled" {
+			cancelled = true
+		}
+	}
+	if !cancelled {
+		t.Fatalf("expected auto-cancel reply for foreign permission request, got %+v", p.in)
+	}
+}

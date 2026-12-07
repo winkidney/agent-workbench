@@ -685,6 +685,9 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 	if m.sideReceive(r, v) {
 		return
 	}
+	if r.session.Agent == "agy" && agyRejectForeignSession(r, v) {
+		return
+	}
 	// A Codex subagent's thread speaks on this connection too: its records
 	// are not this session's turn (subagents.go).
 	if child := codexChildOf(r, v); child != "" {

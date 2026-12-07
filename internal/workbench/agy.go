@@ -225,6 +225,37 @@ func agyPermissionReply(request map[string]any, decision string) (map[string]any
 	}, nil
 }
 
+// agyRejectForeignSession returns true when an ACP notification or server
+// request belongs to a different sessionId than r (for example, late events
+// from a closed side-chat fork on the same agy acp process). Server requests
+// for foreign sessions are cancelled/declined so the ACP server never stalls.
+func agyRejectForeignSession(r *runtime, v map[string]any) bool {
+	if r.session.NativeID == "" {
+		return false
+	}
+	sid := str(obj(v["params"])["sessionId"])
+	if sid == "" || sid == r.session.NativeID {
+		return false
+	}
+	method := str(v["method"])
+	if v["id"] != nil && method != "" {
+		if method == "session/request_permission" {
+			_ = r.proc.Input(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      v["id"],
+				"result":  map[string]any{"outcome": map[string]any{"outcome": "cancelled"}},
+			})
+		} else {
+			_ = r.proc.Input(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      v["id"],
+				"error":   map[string]any{"code": -32601, "message": "Session closed"},
+			})
+		}
+	}
+	return true
+}
+
 // agyReceive handles one message from an `agy acp` engine (m.mu held).
 func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 	id := str(v["id"])
