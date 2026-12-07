@@ -356,28 +356,35 @@ export function NewSession({
           <AddFiles disabled={busy} onFiles={images.add} />
           {!assistant && (
             <div className="agent-switch" role="radiogroup" aria-label="Agent">
-              {(["claude", "codex", "agy"] as Agent[]).map((a) => (
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={agent === a}
-                  key={a}
-                  className={agent === a ? "on" : ""}
-                  disabled={busy}
-                  onClick={() => {
-                    setAgent(a);
-                    setOptions({});
-                    remember({ agent: a });
-                  }}
-                >
-                  <AgentIcon agent={a} size={16} decorative />
-                  {a === "claude"
+              {(["claude", "codex", "agy"] as Agent[]).map((a) => {
+                const name =
+                  a === "claude"
                     ? "Claude"
                     : a === "codex"
                       ? "Codex"
-                      : "Antigravity"}
-                </button>
-              ))}
+                      : "Antigravity";
+                return (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={agent === a}
+                    // Narrow screens show only the icon of agents not chosen.
+                    aria-label={name}
+                    title={name}
+                    key={a}
+                    className={agent === a ? "on" : ""}
+                    disabled={busy}
+                    onClick={() => {
+                      setAgent(a);
+                      setOptions({});
+                      remember({ agent: a });
+                    }}
+                  >
+                    <AgentIcon agent={a} size={16} decorative />
+                    <span className="agent-switch-name">{name}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
           {assistant ? (

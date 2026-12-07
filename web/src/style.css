@@ -4730,6 +4730,23 @@ textarea {
   .new-hint {
     display: none;
   }
+  /* A phone is too narrow for the agent switch and the settings on one
+     line: the settings take a line of their own, and the agents not chosen
+     show only their icon (the name stays in aria-label and title). */
+  .new-composer .composer-bottom {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .new-composer .agent-selectors {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .new-composer .agent-switch button:not(.on) {
+    padding: 0 7px;
+  }
+  .new-composer .agent-switch button:not(.on) .agent-switch-name {
+    display: none;
+  }
 }
 
 .picker-pop.up {
