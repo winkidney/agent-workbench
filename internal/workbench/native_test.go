@@ -33,6 +33,7 @@ func TestNativeCatalogAndHistory(t *testing.T) {
 	c := NewNativeCatalog()
 	c.CodexHome = codex
 	c.ClaudeHome = claude
+	c.AgyHome = filepath.Join(root, "agy")
 	list, err := c.List()
 	// The archived thread is listed, marked so the sidebar can keep it apart.
 	if err != nil || len(list) != 3 {
@@ -134,6 +135,7 @@ func TestNativeNamespaceMergesAgentsAndPathAliases(t *testing.T) {
 	c := NewNativeCatalog()
 	c.CodexHome = codex
 	c.ClaudeHome = claude
+	c.AgyHome = filepath.Join(root, "agy")
 	sessions, err := c.List()
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +196,7 @@ func TestCatalogRereadsOnlyWhatChanged(t *testing.T) {
 	db.Exec(`CREATE TABLE threads(id TEXT,cwd TEXT,name TEXT,title TEXT,updated_at INTEGER,source TEXT,rollout_path TEXT,archived INTEGER);INSERT INTO threads VALUES('a','/work','A','',10,'cli','',0)`)
 	db.Close()
 	c := NewNativeCatalog()
-	c.CodexHome, c.ClaudeHome = codex, claude
+	c.CodexHome, c.ClaudeHome, c.AgyHome = codex, claude, filepath.Join(root, "agy")
 	if list, _ := c.List(); len(list) != 3 {
 		t.Fatalf("listed %d", len(list))
 	}

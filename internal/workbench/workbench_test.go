@@ -47,6 +47,7 @@ func fixture(t *testing.T) (*Manager, *fakeProcess) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.catalog.AgyHome = t.TempDir()
 	return m, p
 }
 func TestLifecycle100Cycles(t *testing.T) {

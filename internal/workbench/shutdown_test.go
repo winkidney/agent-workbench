@@ -24,6 +24,7 @@ func TestShutdownPutsLoadedSessionsToSleep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.catalog.AgyHome = t.TempDir()
 	loaded, _ := m.Create("codex", t.TempDir(), "loaded")
 	other, _ := m.Create("codex", t.TempDir(), "other")
 	if err := m.Start(loaded.ID); err != nil {

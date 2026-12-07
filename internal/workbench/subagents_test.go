@@ -437,6 +437,7 @@ func TestCodexSubagentThreadsAreNamedByTheirPath(t *testing.T) {
 	c := NewNativeCatalog()
 	c.CodexHome = codex
 	c.ClaudeHome = filepath.Join(root, "claude")
+	c.AgyHome = filepath.Join(root, "agy")
 	for id, want := range map[string]string{"codex:kid": "inspect_directory", "codex:kid2": "Noether", "codex:kid3": "Named"} {
 		s, ok := c.Find(id)
 		if !ok || s.Title != want || s.ParentID != "codex:main" {
