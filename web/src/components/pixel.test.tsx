@@ -24,8 +24,10 @@ import {
   MOSS_CODEX_32,
 } from "./MossIcon";
 import {
+  ARCH,
   BENCH,
   GLYPHS,
+  LogoConnecting,
   LogoLockup,
   LogoMark,
   CLAWD,
@@ -62,9 +64,12 @@ describe("pixel art", () => {
     expect(leftRight(CLAWD)).toBe(true);
     // The tile's outline is symmetric; its prompt is cut out of it.
     expect(mirrored(CODEX_ICON.map((r) => r.replace(/o/g, "X")))).toBe(true);
-    expect(CLAWD.every((r) => r.length === 9)).toBe(true);
+    expect(leftRight(ARCH)).toBe(true);
+    // Three seats on the bench: 5 + 1 + 5 + 1 + 4 = 16.
+    expect(CLAWD.every((r) => r.length === 5)).toBe(true);
     expect(TILE.every((r) => r.length === 5)).toBe(true);
-    expect(BENCH.every((r) => r.length === 15)).toBe(true);
+    expect(ARCH.every((r) => r.length === 4)).toBe(true);
+    expect(BENCH.every((r) => r.length === 16)).toBe(true);
     for (const [ch, g] of Object.entries(GLYPHS)) {
       expect(g.length, ch).toBe(7);
       expect(new Set(g.map((r) => r.length)).size, ch).toBe(1);
@@ -201,10 +206,16 @@ describe("pixel art", () => {
     const lockup = renderToStaticMarkup(<LogoLockup />);
     expect(lockup).toContain('aria-label="Agent Workbench"');
     // Mark, gap and "workbench." at two CSS pixels each.
-    expect(lockup).toContain('width="132"');
+    expect(lockup).toContain('width="134"');
     expect(lockup).toContain('height="18"');
     expect(renderToStaticMarkup(<LogoMark scale={3} />)).toContain(
       'width="48"',
     );
+    // Connecting: every agent takes its seat in turn; decorative, as the
+    // status line beside it says what is happening.
+    const connecting = renderToStaticMarkup(<LogoConnecting />);
+    expect(connecting).toContain('width="64"');
+    expect(connecting).toContain('aria-hidden="true"');
+    for (const n of [1, 2, 3]) expect(connecting).toContain(`px-arrive-${n}`);
   });
 });

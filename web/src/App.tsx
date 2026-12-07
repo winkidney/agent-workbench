@@ -85,7 +85,7 @@ import {
   type SettingsTab,
 } from "./components/settings/SettingsDialog";
 import { OPEN_ROUTINE_EVENT } from "./routines/open";
-import { LogoMark } from "./components/Logo";
+import { LogoConnecting, LogoMark } from "./components/Logo";
 import { PreviewPanel } from "./preview/PreviewPanel";
 import { FileList, type Entry } from "./preview/FileList";
 import { mayLeave } from "./preview/unsaved";
@@ -1522,7 +1522,10 @@ export default function App() {
   if (!authReady || connectionError)
     return (
       <main className="pair-screen">
-        <div className="pair-card">
+        <div className="pair-card connecting-card">
+          <div className="brand-mark" aria-hidden="true">
+            {connectionError ? <LogoMark scale={4} /> : <LogoConnecting />}
+          </div>
           <p role={connectionError ? "alert" : "status"}>
             {connectionError || "Connecting to Workbench…"}
           </p>

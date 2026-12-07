@@ -2205,6 +2205,13 @@ p {
   width: 360px;
   max-width: 100%;
 }
+.connecting-card {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  text-align: center;
+  color: var(--muted-foreground);
+}
 .pair-card > .eyebrow {
   margin: 30px 0 10px;
 }
@@ -4885,9 +4892,13 @@ textarea {
 .pair-card:hover .logo .px-hop {
   animation: px-hop 0.8s steps(1, end) infinite;
 }
-.brand:hover .logo .px-hop-late,
-.pair-card:hover .logo .px-hop-late {
-  animation-delay: -0.4s;
+.brand:hover .logo .px-hop-2,
+.pair-card:hover .logo .px-hop-2 {
+  animation-delay: -0.53s;
+}
+.brand:hover .logo .px-hop-3,
+.pair-card:hover .logo .px-hop-3 {
+  animation-delay: -0.27s;
 }
 .brand:hover .logo .px-cursor,
 .pair-card:hover .logo .px-cursor {
@@ -4902,6 +4913,38 @@ textarea {
     transform: translateY(-1px);
   }
 }
+/* Connecting: the agents drop onto the bench in turn, sit, and each hops
+   once before the next round. */
+.logo .px-arrive {
+  animation: px-arrive 2.4s steps(1, end) infinite;
+}
+.logo .px-arrive-2 {
+  animation-delay: 0.3s;
+}
+.logo .px-arrive-3 {
+  animation-delay: 0.6s;
+}
+@keyframes px-arrive {
+  0% {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  10% {
+    opacity: 1;
+    transform: translateY(-1px);
+  }
+  20%,
+  70% {
+    transform: translateY(0);
+  }
+  75% {
+    transform: translateY(-1px);
+  }
+  80%,
+  100% {
+    transform: translateY(0);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   /* Held on a frame that still says what it means. */
   .px-chase,
@@ -4913,6 +4956,7 @@ textarea {
   .px-scan,
   .px-swing,
   .logo .px-hop,
+  .logo .px-arrive,
   .logo .px-cursor {
     animation: none !important;
   }

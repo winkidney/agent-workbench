@@ -1,23 +1,30 @@
 import { Pixels, PixelSvg } from "./pixel";
 
-// The workbench's mark: two agents on a bench. Claude's figure (C, a small
-// Claude Code mascot: eyes, arms, four legs) and Codex's slate tile (X, with
-// a prompt and cursor cut out) sit on the bench (#). 15×9 pixels.
-export const CLAWD = [
-  ".CCCCCCC.",
-  ".C.CCC.C.",
-  "CCCCCCCCC",
-  ".CCCCCCC.",
-  ".C.C.C.C.",
-];
+// The workbench's mark: three agents on a bench, 16×9 pixels. Claude's
+// figure (C: eyes and legs, the sidebar's mascot shrunk to 5 wide), Codex's
+// slate tile (X, a prompt and cursor cut out) and Antigravity's arch (A)
+// sit on the bench (#).
+export const CLAWD = ["CCCCC", "C.C.C", "CCCCC", "CCCCC", ".C.C."];
 export const TILE = ["XXXXX", "XoXXX", "XXoXX", "XoXoX", "XXXXX"];
-export const BENCH = ["###############", ".#...........#.", ".#...........#."];
-export const MARK_W = 15;
+export const ARCH = [".AA.", "A..A", "AAAA", "A..A", "A..A"];
+export const BENCH = [
+  "################",
+  ".#............#.",
+  ".#............#.",
+];
+export const MARK_W = 16;
 export const MARK_H = 9;
+// Where each figure sits on the bench, left to right.
+const SEATS = [
+  { grid: CLAWD, x: 0 },
+  { grid: TILE, x: 6 },
+  { grid: ARCH, x: 12 },
+];
 
 const COLORS = {
   C: "var(--agent-claude)",
   X: "var(--agent-codex)",
+  A: "var(--agent-agy)",
   "#": "currentColor",
 };
 
@@ -46,24 +53,36 @@ export function wordmark(word: string): { x: number; glyph: string[] }[] {
   });
 }
 
-// The mark's parts; the figure and the tile hop (and the cursor blinks)
-// while the pointer is on the logo.
-function MarkParts({ x = 0, y = 0 }: { x?: number; y?: number }) {
+// The mark's parts. On the logo the figures hop in turn (and the cursor
+// blinks) while the pointer is on it; while connecting (`arrive`) they drop
+// onto the bench one by one, then hop.
+function MarkParts({
+  x = 0,
+  y = 0,
+  motion = "hop",
+}: {
+  x?: number;
+  y?: number;
+  motion?: "hop" | "arrive";
+}) {
   return (
     <>
-      <Pixels grid={CLAWD} palette={COLORS} x={x} y={y} className="px-hop" />
-      <g transform={`translate(${x + 10} ${y})`}>
-        <g className="px-hop px-hop-late">
-          <Pixels grid={TILE} palette={COLORS} />
-          <Pixels
-            grid={["X"]}
-            palette={COLORS}
-            x={3}
-            y={3}
-            className="px-cursor"
-          />
+      {SEATS.map((seat, i) => (
+        <g key={i} transform={`translate(${x + seat.x} ${y})`}>
+          <g className={`px-${motion} px-${motion}-${i + 1}`}>
+            <Pixels grid={seat.grid} palette={COLORS} />
+            {seat.grid === TILE && (
+              <Pixels
+                grid={["X"]}
+                palette={COLORS}
+                x={3}
+                y={3}
+                className="px-cursor"
+              />
+            )}
+          </g>
         </g>
-      </g>
+      ))}
       <Pixels grid={BENCH} palette={COLORS} x={x} y={y + 6} />
     </>
   );
@@ -115,6 +134,15 @@ export function LogoMark({
   return (
     <PixelSvg w={16} h={16} scale={scale} label={label} className="logo">
       <MarkParts x={0} y={3} />
+    </PixelSvg>
+  );
+}
+
+// Connecting to the workbench: the mark, its agents taking their seats.
+export function LogoConnecting({ scale = 4 }: { scale?: number }) {
+  return (
+    <PixelSvg w={16} h={16} scale={scale} className="logo px-anim">
+      <MarkParts x={0} y={3} motion="arrive" />
     </PixelSvg>
   );
 }

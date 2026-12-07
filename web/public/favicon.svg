@@ -1,35 +1,45 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges">
-  <!-- Agent Workbench: two agents on a bench (web/src/components/Logo.tsx). -->
+  <!-- Agent Workbench: three agents on a bench (web/src/components/Logo.tsx). -->
   <style>
     .c { fill: #dd6d45; }
     .x { fill: #3f4955; }
+    .a { fill: #4b6ee9; }
     .b { fill: #171717; }
     @media (prefers-color-scheme: dark) {
       .c { fill: #f28c5c; }
       .x { fill: #b5bfcb; }
+      .a { fill: #7da3ff; }
       .b { fill: #e5e5e5; }
     }
   </style>
-  <rect class="c" x="1" y="3" width="7" height="1"/>
-  <rect class="x" x="10" y="3" width="5" height="1"/>
-  <rect class="c" x="1" y="4" width="1" height="1"/>
-  <rect class="c" x="3" y="4" width="3" height="1"/>
-  <rect class="c" x="7" y="4" width="1" height="1"/>
-  <rect class="x" x="10" y="4" width="1" height="1"/>
-  <rect class="x" x="12" y="4" width="3" height="1"/>
-  <rect class="c" x="0" y="5" width="9" height="1"/>
-  <rect class="x" x="10" y="5" width="2" height="1"/>
-  <rect class="x" x="13" y="5" width="2" height="1"/>
-  <rect class="c" x="1" y="6" width="7" height="1"/>
-  <rect class="x" x="10" y="6" width="1" height="1"/>
-  <rect class="x" x="12" y="6" width="1" height="1"/>
-  <rect class="x" x="14" y="6" width="1" height="1"/>
+  <rect class="c" x="0" y="3" width="5" height="1"/>
+  <rect class="c" x="0" y="4" width="1" height="1"/>
+  <rect class="c" x="2" y="4" width="1" height="1"/>
+  <rect class="c" x="4" y="4" width="1" height="1"/>
+  <rect class="c" x="0" y="5" width="5" height="1"/>
+  <rect class="c" x="0" y="6" width="5" height="1"/>
   <rect class="c" x="1" y="7" width="1" height="1"/>
   <rect class="c" x="3" y="7" width="1" height="1"/>
-  <rect class="c" x="5" y="7" width="1" height="1"/>
-  <rect class="c" x="7" y="7" width="1" height="1"/>
-  <rect class="x" x="10" y="7" width="5" height="1"/>
-  <rect class="b" x="0" y="9" width="15" height="1"/>
-  <rect class="b" x="1" y="10" width="1" height="2"/>
-  <rect class="b" x="13" y="10" width="1" height="2"/>
+  <rect class="x" x="6" y="3" width="5" height="1"/>
+  <rect class="x" x="6" y="4" width="1" height="1"/>
+  <rect class="x" x="8" y="4" width="3" height="1"/>
+  <rect class="x" x="6" y="5" width="2" height="1"/>
+  <rect class="x" x="9" y="5" width="2" height="1"/>
+  <rect class="x" x="6" y="6" width="1" height="1"/>
+  <rect class="x" x="8" y="6" width="1" height="1"/>
+  <rect class="x" x="10" y="6" width="1" height="1"/>
+  <rect class="x" x="6" y="7" width="5" height="1"/>
+  <rect class="a" x="13" y="3" width="2" height="1"/>
+  <rect class="a" x="12" y="4" width="1" height="1"/>
+  <rect class="a" x="15" y="4" width="1" height="1"/>
+  <rect class="a" x="12" y="5" width="4" height="1"/>
+  <rect class="a" x="12" y="6" width="1" height="1"/>
+  <rect class="a" x="15" y="6" width="1" height="1"/>
+  <rect class="a" x="12" y="7" width="1" height="1"/>
+  <rect class="a" x="15" y="7" width="1" height="1"/>
+  <rect class="b" x="0" y="9" width="16" height="1"/>
+  <rect class="b" x="1" y="10" width="1" height="1"/>
+  <rect class="b" x="14" y="10" width="1" height="1"/>
+  <rect class="b" x="1" y="11" width="1" height="1"/>
+  <rect class="b" x="14" y="11" width="1" height="1"/>
 </svg>
