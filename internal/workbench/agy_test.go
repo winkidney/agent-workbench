@@ -702,3 +702,109 @@ func TestAgyExternalTailDoesNotResendToolCalls(t *testing.T) {
 		t.Fatalf("third poll sent %d events, want only new reply: %+v", len(third), third)
 	}
 }
+
+func TestAgyHistoryCachesPaginationSkipsCloseAndPrefersTranscriptWhenActive(t *testing.T) {
+	posixOnly(t)
+	home := t.TempDir()
+	logDir := filepath.Join(home, "brain", "h-1", ".system_generated", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(logDir, "transcript.jsonl")
+	if err := os.WriteFile(transcript, []byte(
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T10:00:00Z","content":"From transcript"}`+"\n"+
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-07T10:00:01Z","content":"Transcript reply"}`+"\n",
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	methodsFile := filepath.Join(home, "methods.log")
+	fakeACP := script(t, filepath.Join(home, "agy"), `
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+  method=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
+  printf '%s\n' "$method" >> `+methodsFile+`
+  case "$method" in
+    initialize)
+      printf '{"jsonrpc":"2.0","id":"%s","result":{"protocolVersion":1}}\n' "$id"
+      ;;
+    session/load)
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"h-1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Q1"}}}}\n'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"h-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"A1"}}}}\n'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"h-1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Q2"}}}}\n'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"h-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"A2"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":"%s","result":{}}\n' "$id"
+      ;;
+    session/close)
+      printf '{"jsonrpc":"2.0","id":"%s","result":{}}\n' "$id"
+      ;;
+  esac
+done
+`)
+
+	cat := NewNativeCatalog()
+	cat.SetHomes(filepath.Join(home, "no-claude"), filepath.Join(home, "no-codex"), home)
+	spawns := 0
+	cat.startAgy = func(name string) (*agyClient, error) {
+		spawns++
+		return startAgyClientWith(agentRun{Binary: fakeACP}, name)
+	}
+	s := Session{ID: "agy:h-1", Agent: "agy", NativeID: "h-1", Cwd: home, Updated: "2026-12-07T10:00:01Z"}
+
+	// Active session (owned by workbench): reads transcript.jsonl directly with 0 ACP spawns.
+	activePage, err := cat.HistoryWithActive(s, "", 10, true)
+	if err != nil {
+		t.Fatalf("active history: %v", err)
+	}
+	if spawns != 0 || len(activePage.Events) != 2 || !strings.Contains(string(activePage.Events[0].Data), `"From transcript"`) {
+		t.Fatalf("active history spawns=%d page=%+v", spawns, activePage)
+	}
+
+	// Idle session: spawns ACP once, sends session/load (never session/close), caches for page 2.
+	p1, err := cat.HistoryWithActive(s, "", 2, false)
+	if err != nil {
+		t.Fatalf("idle page 1: %v", err)
+	}
+	if spawns != 1 || len(p1.Events) != 2 || !p1.HasMore || p1.Before == "" {
+		t.Fatalf("unexpected page 1: spawns=%d page=%+v", spawns, p1)
+	}
+	p2, err := cat.HistoryWithActive(s, p1.Before, 2, false)
+	if err != nil {
+		t.Fatalf("idle page 2: %v", err)
+	}
+	if spawns != 1 || len(p2.Events) != 2 || p2.HasMore {
+		t.Fatalf("expected cached page 2 without extra spawn: spawns=%d page=%+v", spawns, p2)
+	}
+	// Repeat page 1 while unchanged also uses cache.
+	if _, err := cat.HistoryWithActive(s, "", 2, false); err != nil || spawns != 1 {
+		t.Fatalf("expected cached repeat page 1: spawns=%d err=%v", spawns, err)
+	}
+	rawMethods, err := os.ReadFile(methodsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawMethods), "session/close") {
+		t.Fatalf("history must not send session/close; got methods:\n%s", rawMethods)
+	}
+
+	// Externally locked session (presence/<id>.lock) also skips ACP and reads transcript directly.
+	presenceDir := filepath.Join(home, "presence")
+	if err := os.MkdirAll(presenceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lockFile, err := os.Create(filepath.Join(presenceDir, "h-1.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lockFile.Close()
+	release := holdLock(lockFile)
+	defer release()
+	// Reset cache and confirm Busy(s) avoids spawning ACP.
+	cat.mu.Lock()
+	cat.agyHistoryCache = nil
+	cat.mu.Unlock()
+	extPage, err := cat.History(s, "", 10)
+	if err != nil || spawns != 1 || len(extPage.Events) != 2 || !strings.Contains(string(extPage.Events[0].Data), `"From transcript"`) {
+		t.Fatalf("externally held session spawned ACP or failed: spawns=%d err=%v page=%+v", spawns, err, extPage)
+	}
+}

@@ -960,7 +960,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		live := rt.turn
 		own := rt.proc != nil
 		m.mu.Unlock()
-		v, err := m.catalog.History(native, r.URL.Query().Get("before"), limit)
+		v, err := m.catalog.HistoryWithActive(native, r.URL.Query().Get("before"), limit, own)
 		if errors.Is(err, errNoTranscript) && (own || rt.fork != nil) {
 			// A new session's engine runs here but Claude has not written
 			// its transcript yet: nothing to show before the live events.

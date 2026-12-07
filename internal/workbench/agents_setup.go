@@ -213,6 +213,7 @@ func (c *NativeCatalog) SetHomes(claude, codex, agy string) {
 		return
 	}
 	c.ClaudeHome, c.CodexHome, c.AgyHome = claude, codex, agy
+	c.agyHistoryCache = nil
 	c.updated = time.Time{}
 }
 

@@ -258,44 +258,119 @@ func (c *NativeCatalog) agyRowsLocked() (bool, error) {
 	return true, nil
 }
 
-// agyHistory reads an Antigravity session's history via `agy acp` `session/load`
-// (exact parity with live ACP updates) with automatic fallback to `transcript.jsonl`.
-func (c *NativeCatalog) agyHistory(s Session, before string, limit int) (HistoryPage, error) {
+type agyCachedHistory struct {
+	stamp  string
+	source string
+	events []Event
+	used   time.Time
+}
+
+const agyHistoryCacheMax = 16
+
+func agyHistoryStamp(transcriptPath, updated string) string {
+	stamp := updated
+	if transcriptPath != "" {
+		if info, err := os.Stat(transcriptPath); err == nil {
+			stamp += fmt.Sprintf("|%d:%d", info.Size(), info.ModTime().UnixNano())
+		}
+	}
+	return stamp
+}
+
+// agyHistory reads an Antigravity session's history.
+// When the session is active (running in this workbench or held externally), it
+// reads transcript.jsonl directly instead of spawning a second agy acp process.
+// For idle sessions, it runs a single session/load (without session/close, which
+// could stop background tasks) and caches the result so pagination stays fast
+// and keeps consistent event keys across pages.
+func (c *NativeCatalog) agyHistory(s Session, before string, limit int, active bool) (HistoryPage, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 80
 	}
-	var events []Event
-	err := c.withAgyClient("workbench_history", func(client *agyClient) error {
-		cwd := s.Cwd
-		if cwd == "" {
-			cwd = os.TempDir()
-		}
-		_, notifs, err := client.request("load", "session/load", map[string]any{
-			"sessionId":  s.NativeID,
-			"cwd":        cwd,
-			"mcpServers": []any{},
-		}, true)
-		_, _, _ = client.request("close", "session/close", map[string]any{"sessionId": s.NativeID}, false)
-		if err != nil {
-			return err
-		}
-		events = coalesceAgyUpdates(s, notifs)
-		return nil
-	})
-	if err != nil {
-		// Offline or unauthenticated fallback: read transcript.jsonl directly.
-		c.mu.Lock()
-		path := c.paths[s.ID]
-		c.mu.Unlock()
-		if path == "" && c.AgyHome != "" {
-			path = filepath.Join(c.AgyHome, "brain", s.NativeID, ".system_generated", "logs", "transcript.jsonl")
-		}
-		if fallback, ferr := readAgyTranscriptHistory(path, s); ferr == nil {
-			events = fallback
-		} else {
-			return HistoryPage{}, err
+	c.mu.Lock()
+	path := c.paths[s.ID]
+	if path == "" && c.AgyHome != "" {
+		path = filepath.Join(c.AgyHome, "brain", s.NativeID, ".system_generated", "logs", "transcript.jsonl")
+	}
+	stamp := agyHistoryStamp(path, s.Updated)
+	preferTranscript := active || c.Busy(s)
+	if c.agyHistoryCache != nil {
+		if entry, ok := c.agyHistoryCache[s.ID]; ok {
+			// Paginating backwards always serves from the cached snapshot so
+			// historyIndex and toolCallId stay consistent across pages.
+			if before != "" || (entry.stamp == stamp && (entry.source == "acp" || preferTranscript)) {
+				entry.used = time.Now()
+				c.agyHistoryCache[s.ID] = entry
+				events := entry.events
+				c.mu.Unlock()
+				return sliceAgyHistory(events, before, limit), nil
+			}
 		}
 	}
+	c.mu.Unlock()
+
+	var events []Event
+	source := ""
+	if preferTranscript {
+		fallback, ferr := readAgyTranscriptHistory(path, s)
+		if ferr != nil {
+			if errors.Is(ferr, os.ErrNotExist) {
+				return HistoryPage{}, errNoTranscript
+			}
+			return HistoryPage{}, ferr
+		}
+		events = fallback
+		source = "transcript"
+	} else {
+		err := c.withAgyClient("workbench_history", func(client *agyClient) error {
+			cwd := s.Cwd
+			if cwd == "" {
+				cwd = os.TempDir()
+			}
+			_, notifs, err := client.request("load", "session/load", map[string]any{
+				"sessionId":  s.NativeID,
+				"cwd":        cwd,
+				"mcpServers": []any{},
+			}, true)
+			if err != nil {
+				return err
+			}
+			events = coalesceAgyUpdates(s, notifs)
+			source = "acp"
+			return nil
+		})
+		if err != nil {
+			// Offline or unauthenticated fallback: read transcript.jsonl directly.
+			if fallback, ferr := readAgyTranscriptHistory(path, s); ferr == nil {
+				events = fallback
+				source = "transcript"
+			} else {
+				return HistoryPage{}, err
+			}
+		}
+	}
+
+	c.mu.Lock()
+	if c.agyHistoryCache == nil {
+		c.agyHistoryCache = map[string]agyCachedHistory{}
+	}
+	if _, exists := c.agyHistoryCache[s.ID]; !exists && len(c.agyHistoryCache) >= agyHistoryCacheMax {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, v := range c.agyHistoryCache {
+			if oldestKey == "" || v.used.Before(oldestTime) {
+				oldestKey, oldestTime = k, v.used
+			}
+		}
+		delete(c.agyHistoryCache, oldestKey)
+	}
+	c.agyHistoryCache[s.ID] = agyCachedHistory{
+		stamp:  stamp,
+		source: source,
+		events: events,
+		used:   time.Now(),
+	}
+	c.mu.Unlock()
 	return sliceAgyHistory(events, before, limit), nil
 }
 

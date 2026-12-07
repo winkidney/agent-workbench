@@ -41,10 +41,11 @@ type NativeCatalog struct {
 	codexOrigins map[string]string
 	claudeFiles  map[string]claudeFile
 	claudeOrder  []string
-	agyRows      []Session
-	agyPaths     map[string]string
-	agySeen      string
-	byID         map[string]int
+	agyRows         []Session
+	agyPaths        map[string]string
+	agySeen         string
+	agyHistoryCache map[string]agyCachedHistory
+	byID            map[string]int
 }
 
 func NewNativeCatalog() *NativeCatalog {
@@ -642,12 +643,16 @@ func (c *NativeCatalog) claudeOwnerWith(s Session, ours func(pid int) bool, foun
 	return "", false
 }
 func (c *NativeCatalog) History(s Session, before string, limit int) (HistoryPage, error) {
+	return c.HistoryWithActive(s, before, limit, false)
+}
+
+func (c *NativeCatalog) HistoryWithActive(s Session, before string, limit int, active bool) (HistoryPage, error) {
 	_, err := c.List()
 	if err != nil {
 		return HistoryPage{}, err
 	}
 	if s.Agent == "agy" {
-		return c.agyHistory(s, before, limit)
+		return c.agyHistory(s, before, limit, active)
 	}
 	if s.Agent == "codex" {
 		page, err := c.codexHistory(s, before, limit)
