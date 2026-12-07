@@ -97,6 +97,14 @@ func (m *Manager) sideExited(r *runtime) {
 					cleanAgy = append(cleanAgy, t)
 				}
 			}
+			if len(cleanAgy) > 0 {
+				if r.closedForks == nil {
+					r.closedForks = map[string]bool{}
+				}
+				for _, cid := range cleanAgy {
+					r.closedForks[cid] = true
+				}
+			}
 		}
 		sc.Status = "interrupted"
 		m.saveSide(sc)
@@ -749,6 +757,14 @@ func (m *Manager) cleanupSide(ctx context.Context, sc *sideRuntime) error {
 		}
 		if native != "" && !sc.threads[native] {
 			ids = append(ids, native)
+		}
+		if len(ids) > 0 {
+			if r.closedForks == nil {
+				r.closedForks = map[string]bool{}
+			}
+			for _, cid := range ids {
+				r.closedForks[cid] = true
+			}
 		}
 		m.mu.Unlock()
 		for _, t := range ids {

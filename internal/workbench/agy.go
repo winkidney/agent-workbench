@@ -225,16 +225,16 @@ func agyPermissionReply(request map[string]any, decision string) (map[string]any
 	}, nil
 }
 
-// agyRejectForeignSession returns true when an ACP notification or server
-// request belongs to a different sessionId than r (for example, late events
-// from a closed side-chat fork on the same agy acp process). Server requests
-// for foreign sessions are cancelled/declined so the ACP server never stalls.
-func agyRejectForeignSession(r *runtime, v map[string]any) bool {
-	if r.session.NativeID == "" {
+// agyRejectClosedFork returns true when an ACP notification or server request
+// belongs to a side-chat fork session this runtime already closed. Other
+// non-main sessionIds (such as subagent or workflow agent permission prompts
+// forwarded by agy acp) are not filtered so they still reach the approval card.
+func agyRejectClosedFork(r *runtime, v map[string]any) bool {
+	if len(r.closedForks) == 0 {
 		return false
 	}
 	sid := str(obj(v["params"])["sessionId"])
-	if sid == "" || sid == r.session.NativeID {
+	if sid == "" || !r.closedForks[sid] {
 		return false
 	}
 	method := str(v["method"])
@@ -392,8 +392,10 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 				}
 			}
 		case "session_info_update":
-			if title := str(update["title"]); title != "" {
-				m.renamed(r, title)
+			if sid := str(params["sessionId"]); sid == "" || r.session.NativeID == "" || sid == r.session.NativeID {
+				if title := str(update["title"]); title != "" {
+					m.renamed(r, title)
+				}
 			}
 		case "config_option_update":
 			r.effective = agyConfigOptionsApply(r.effective, asList(update["configOptions"]))

@@ -54,6 +54,7 @@ type runtime struct {
 	bufTimer              *time.Timer
 	agyDeltaSeg           int
 	agyDeltaChan          string
+	closedForks           map[string]bool
 	queue                 []queued
 	queuePaused           bool
 	interrupted           bool
@@ -685,7 +686,7 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 	if m.sideReceive(r, v) {
 		return
 	}
-	if r.session.Agent == "agy" && agyRejectForeignSession(r, v) {
+	if r.session.Agent == "agy" && agyRejectClosedFork(r, v) {
 		return
 	}
 	// A Codex subagent's thread speaks on this connection too: its records

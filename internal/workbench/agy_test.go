@@ -302,6 +302,12 @@ func TestAgySideChatForkAndCleanup(t *testing.T) {
 	if len(got) != 1 || got[0] != "fork-999" {
 		t.Fatalf("expected agyClean([fork-999]), got %v", got)
 	}
+	m.mu.Lock()
+	recorded := m.find(parent.ID).closedForks["fork-999"]
+	m.mu.Unlock()
+	if !recorded {
+		t.Fatal("expected fork-999 to be recorded in parent runtime.closedForks")
+	}
 }
 
 func TestAgyNativeCatalogTranscriptAndDelete(t *testing.T) {
@@ -891,6 +897,9 @@ func TestAgyIgnoresForeignSessionMessages(t *testing.T) {
 	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "init", "result": map[string]any{"protocolVersion": 1}})
 	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "session", "result": map[string]any{"sessionId": "main-1"}})
 	sid := "agy:main-1"
+	m.mu.Lock()
+	r.closedForks = map[string]bool{"fork-closed": true}
+	m.mu.Unlock()
 
 	// Late title update and text delta from a closed side-chat fork.
 	m.receive(sid, gen, map[string]any{
@@ -930,26 +939,46 @@ func TestAgyIgnoresForeignSessionMessages(t *testing.T) {
 	status := r.session.Status
 	m.mu.Unlock()
 	if title != "Main Title" {
-		t.Fatalf("foreign session_info_update overwrote main title: %q", title)
+		t.Fatalf("closed-fork session_info_update overwrote main title: %q", title)
 	}
 	if pendingCount != 0 || status != "idle" {
-		t.Fatalf("foreign permission polluted main session: pending=%d status=%s", pendingCount, status)
+		t.Fatalf("closed-fork permission polluted main session: pending=%d status=%s", pendingCount, status)
 	}
 	var deltaCount int
 	_ = m.store.db.QueryRow(`SELECT count(*) FROM events WHERE session=? AND kind='delta'`, sid).Scan(&deltaCount)
 	if deltaCount != 0 {
-		t.Fatalf("foreign delta leaked into main session: count=%d", deltaCount)
+		t.Fatalf("closed-fork delta leaked into main session: count=%d", deltaCount)
 	}
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	cancelled := false
 	for _, msg := range p.in {
 		if str(msg["id"]) == "fork-perm-9" && str(obj(obj(msg["result"])["outcome"])["outcome"]) == "cancelled" {
 			cancelled = true
 		}
 	}
+	p.mu.Unlock()
 	if !cancelled {
-		t.Fatalf("expected auto-cancel reply for foreign permission request, got %+v", p.in)
+		t.Fatalf("expected auto-cancel reply for closed-fork permission request, got %+v", p.in)
+	}
+
+	// Subagent permission request (not in closedForks) must NOT be cancelled and
+	// must reach the approval card normally.
+	m.receive(sid, gen, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "sub-perm-1",
+		"method":  "session/request_permission",
+		"params": map[string]any{
+			"sessionId": "subagent-7",
+			"toolCall":  map[string]any{"toolCallId": "tc-sub", "kind": "execute"},
+			"options":   []any{map[string]any{"optionId": "allow_once", "kind": "allow_once"}},
+		},
+	})
+	m.mu.Lock()
+	_, subPending := r.pending["sub-perm-1"]
+	subStatus := r.session.Status
+	m.mu.Unlock()
+	if !subPending || subStatus != "waiting" {
+		t.Fatalf("subagent permission should reach approval card: pending=%v status=%s", subPending, subStatus)
 	}
 }
 
