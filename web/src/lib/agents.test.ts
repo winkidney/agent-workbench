@@ -32,11 +32,13 @@ describe("agents settings", () => {
     const v: AgentsView = {
       claude: view({ value: "/x/claude", source: "setting" }, "/bin/c"),
       codex: view(),
+      agy: view({ readOnly: true }),
     };
     const s = setupOf(v);
     expect(s).toEqual({
       claude: { path: "/bin/c", home: "/x/claude" },
       codex: { path: "", home: "" },
+      agy: { path: "", home: "" },
     });
     expect(sameSetup(s, { ...s, codex: { path: " ", home: "" } })).toBe(true);
     expect(sameSetup(s, { ...s, codex: { path: "/c", home: "" } })).toBe(false);

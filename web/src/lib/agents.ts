@@ -1,8 +1,8 @@
 // The Agents settings (internal/workbench/agents_api.go): which program runs
 // each agent and where it keeps its data, and signing a CLI in from here.
 
-export type AgentId = "claude" | "codex";
-export const AGENT_IDS: AgentId[] = ["claude", "codex"];
+export type AgentId = "claude" | "codex" | "agy";
+export const AGENT_IDS: AgentId[] = ["claude", "codex", "agy"];
 
 export type SignIn = {
   checked: boolean;
@@ -48,6 +48,7 @@ export type AgentView = {
     error?: string;
     signIn: SignIn;
     loginCommand: string;
+    readOnly?: boolean;
   };
   busy: number;
   login?: LoginState;
@@ -59,16 +60,15 @@ export type AgentsSetup = Record<AgentId, AgentSetup>;
 
 // What Settings saved, as the form edits it.
 export function setupOf(view: AgentsView): AgentsSetup {
-  return {
-    claude: {
-      path: view.claude.program.value ?? "",
-      home: view.claude.home.value ?? "",
-    },
-    codex: {
-      path: view.codex.program.value ?? "",
-      home: view.codex.home.value ?? "",
-    },
-  };
+  return Object.fromEntries(
+    AGENT_IDS.map((id) => [
+      id,
+      {
+        path: view[id]?.program.value ?? "",
+        home: view[id]?.home.value ?? "",
+      },
+    ]),
+  ) as AgentsSetup;
 }
 
 const trim = (s?: string) => (s ?? "").trim();

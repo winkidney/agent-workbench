@@ -170,7 +170,7 @@ func (m *Manager) inBackground(a Assistant, v AssistantChange, prompt string) As
 	if v.Source != "" {
 		extra = append(extra, filepath.ToSlash(filepath.Join(a.Dir, filepath.FromSlash(v.Source))))
 	}
-	known := a.Agent != "codex"
+	known := a.Agent == "claude"
 	// What changed before the run is not the run's doing: commit it on its
 	// own, so undoing the run leaves it. With known writes, only where the
 	// run may write; edits elsewhere stay as they are.
@@ -509,6 +509,25 @@ func backgroundModel(agent string, o Options) []string {
 	return args
 }
 
+// Linux caps a single argv string at MAX_ARG_STRLEN (128 KiB).
+const agyMaxPromptArg = 120 * 1024
+
+// agyBackgroundArgs builds the command-line arguments for a non-interactive
+// background agy run. agy's --print flag takes its prompt as a value (it does
+// not read stdin), so using --print=<prompt> prevents prompts starting with
+// "-" from being parsed as flags and avoids -p swallowing --output-format.
+func agyBackgroundArgs(prompt, root string, o Options) ([]string, error) {
+	if len(prompt) > agyMaxPromptArg {
+		return nil, fmt.Errorf("agy background prompt too large for --print (%d bytes, max %d)", len(prompt), agyMaxPromptArg)
+	}
+	args := []string{"--print=" + prompt, "--output-format", "json", "--mode", "accept-edits", "--sandbox"}
+	if root != "" {
+		args = append(args, "--add-dir", root)
+	}
+	args = append(args, backgroundModel("agy", o)...)
+	return args, nil
+}
+
 // backgroundAgent runs the assistant's agent once, without a session the
 // sidebar shows, limited to reading and editing files in the repository:
 // Claude with only the file tools and no MCP servers; Codex in its
@@ -523,8 +542,9 @@ func (m *Manager) backgroundAgent(a Assistant, prompt string) (backgroundOut, er
 	defer cancel()
 	var cmd *exec.Cmd
 	last := ""
-	codex := a.Agent == "codex"
-	if codex {
+	var agyOut bytes.Buffer
+	switch a.Agent {
+	case "codex":
 		f, err := os.CreateTemp("", "aw-background-*.txt")
 		if err != nil {
 			return backgroundOut{}, err
@@ -533,7 +553,13 @@ func (m *Manager) backgroundAgent(a Assistant, prompt string) (backgroundOut, er
 		f.Close()
 		defer os.Remove(last)
 		cmd = run.command(append([]string{"exec", "--ephemeral", "--sandbox", "workspace-write", "--skip-git-repo-check", "--color", "never", "-C", a.Path, "--add-dir", root, "-o", last}, append(backgroundModel(a.Agent, m.assistantOptions(a)), "-")...)...)
-	} else {
+	case "agy":
+		args, err := agyBackgroundArgs(prompt, root, m.assistantOptions(a))
+		if err != nil {
+			return backgroundOut{}, err
+		}
+		cmd = run.command(args...)
+	default:
 		// stream-json names every file its Edit and Write calls touch: the
 		// run's commit and undo cover those alone (inBackground).
 		cmd = run.command(append([]string{"-p", "--no-session-persistence", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--add-dir", root, "--tools", backgroundTools, "--allowedTools", backgroundTools}, backgroundModel(a.Agent, m.assistantOptions(a))...)...)
@@ -544,12 +570,18 @@ func (m *Manager) backgroundAgent(a Assistant, prompt string) (backgroundOut, er
 	}
 	errs := &tailBuffer{max: routineOutputMax}
 	stream := &claudeStream{}
-	if codex {
+	switch a.Agent {
+	case "codex":
 		cmd.Stdout = errs
-	} else {
+	case "agy":
+		cmd.Stdout = &agyOut
+	default:
 		cmd.Stdout = stream
 	}
-	cmd.Stderr, cmd.Stdin = errs, strings.NewReader(prompt)
+	cmd.Stderr = errs
+	if a.Agent != "agy" {
+		cmd.Stdin = strings.NewReader(prompt)
+	}
 	group, err := startGroup(cmd)
 	if err != nil {
 		return backgroundOut{}, err
@@ -560,11 +592,34 @@ func (m *Manager) backgroundAgent(a Assistant, prompt string) (backgroundOut, er
 	group.Kill(group.PIDs())
 	group.Release()
 	out := backgroundOut{Text: errs.String()}
-	if codex {
+	switch a.Agent {
+	case "codex":
 		if b, e := os.ReadFile(last); e == nil && len(bytes.TrimSpace(b)) > 0 {
 			out.Text = string(b)
 		}
-	} else {
+	case "agy":
+		var res struct {
+			ConversationID string `json:"conversation_id"`
+			Response       string `json:"response"`
+			Error          string `json:"error"`
+		}
+		raw := bytes.TrimSpace(agyOut.Bytes())
+		if json.Unmarshal(raw, &res) == nil {
+			if strings.TrimSpace(res.Response) != "" {
+				out.Text = res.Response
+			} else if strings.TrimSpace(res.Error) != "" {
+				out.Text = res.Error
+			}
+			if res.ConversationID != "" && m.agyClean != nil {
+				_ = m.agyClean([]string{res.ConversationID})
+				m.catalog.mu.Lock()
+				m.catalog.updated = time.Time{}
+				m.catalog.mu.Unlock()
+			}
+		} else if len(raw) > 0 {
+			out.Text = string(raw)
+		}
+	default:
 		out.Text, out.Wrote, out.Known = stream.result(errs.String())
 	}
 	if ctx.Err() == context.DeadlineExceeded {

@@ -1,0 +1,641 @@
+package workbench
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Antigravity CLI (agy) engine protocol over ACP (Agent Client Protocol,
+// JSON-RPC 2.0 on stdio via `agy acp --disable-telemetry`).
+
+func agyInitializeRequest() map[string]any {
+	return map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "init",
+		"method":  "initialize",
+		"params": map[string]any{
+			"protocolVersion":    1,
+			"clientCapabilities": map[string]any{},
+			"clientInfo":         map[string]any{"name": "agent_workbench", "version": Version},
+		},
+	}
+}
+
+// agyPromptBlocks encodes a user turn for ACP session/prompt.
+func agyPromptBlocks(text string, pics []pasted) []any {
+	blocks := []any{}
+	for _, p := range pics {
+		blocks = append(blocks, map[string]any{
+			"type":     "image",
+			"data":     p.Base64,
+			"mimeType": p.Mime,
+		})
+	}
+	if strings.TrimSpace(text) != "" || len(pics) == 0 {
+		blocks = append(blocks, map[string]any{
+			"type": "text",
+			"text": text,
+		})
+	}
+	return blocks
+}
+
+// agyPermissionOptions splits an ACP mode id into the workbench's Mode and
+// Permissions settings.
+func agyPermissionOptions(modeID string) (string, string) {
+	switch modeID {
+	case "plan":
+		return "plan", "manual"
+	case "accept-edits", "acceptEdits":
+		return "default", "accept-edits"
+	case "auto":
+		return "default", "auto"
+	case "", "default", "manual":
+		return "default", "manual"
+	}
+	return "default", modeID
+}
+
+// agyModeID maps workbench Mode and Permissions to an ACP mode id.
+func agyModeID(o Options) string {
+	if o.Mode == "plan" {
+		return "plan"
+	}
+	switch o.Permissions {
+	case "accept-edits", "acceptEdits":
+		return "accept-edits"
+	case "auto":
+		return "auto"
+	case "manual", "default":
+		return "default"
+	case "":
+		if o.Mode == "default" {
+			return "default"
+		}
+		return ""
+	}
+	return o.Permissions
+}
+
+// agySplitModelEffort separates an agy model id like "gemini-4-neon-high"
+// into its base model ("gemini-4-neon") and effort ("high"), if it carries a
+// known effort suffix.
+func agySplitModelEffort(modelID string) (model, effort string) {
+	for _, suffix := range []string{"-xhigh", "-high", "-medium", "-low", "-max"} {
+		if strings.HasSuffix(modelID, suffix) {
+			return strings.TrimSuffix(modelID, suffix), strings.TrimPrefix(suffix, "-")
+		}
+	}
+	return modelID, ""
+}
+
+// agySessionOptions reads effective model, effort, mode and permissions from
+// an ACP session/new, session/resume or session/fork result.
+func agySessionOptions(result map[string]any) Options {
+	var o Options
+	if m := obj(result["models"]); str(m["currentModelId"]) != "" {
+		o.Model, o.Effort = agySplitModelEffort(str(m["currentModelId"]))
+	}
+	if m := obj(result["modes"]); str(m["currentModeId"]) != "" {
+		o.Mode, o.Permissions = agyPermissionOptions(str(m["currentModeId"]))
+	}
+	o = agyConfigOptionsApply(o, asList(result["configOptions"]))
+	if o.Mode == "" {
+		o.Mode = "default"
+	}
+	return o
+}
+
+func agyConfigOptionsApply(o Options, opts []any) Options {
+	for _, raw := range opts {
+		c := obj(raw)
+		id := str(c["id"])
+		cat := str(c["category"])
+		val := str(c["currentValue"])
+		if val == "" {
+			continue
+		}
+		switch {
+		case id == "model" || cat == "model":
+			o.Model = val
+		case id == "thought_level" || cat == "thought_level":
+			o.Effort = val
+		case id == "mode" || cat == "mode":
+			o.Mode, o.Permissions = agyPermissionOptions(val)
+		}
+	}
+	return o
+}
+
+// agySettingsDefaults reads effective defaults from ~/.gemini/antigravity-cli/settings.json.
+func agySettingsDefaults(home, cwd string) Options {
+	var model, effort, mode string
+	for _, path := range []string{
+		filepath.Join(home, "settings.json"),
+		filepath.Join(cwd, ".gemini", "settings.json"),
+	} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var v map[string]any
+		if json.Unmarshal(b, &v) != nil {
+			continue
+		}
+		if s := str(v["model"]); s != "" {
+			model = s
+		}
+		if s := str(v["effort"]); s != "" {
+			effort = s
+		} else if s := str(v["reasoningEffort"]); s != "" {
+			effort = s
+		}
+		if s := str(v["mode"]); s != "" {
+			mode = s
+		} else if s := str(v["permissionMode"]); s != "" {
+			mode = s
+		}
+	}
+	if model != "" && effort == "" {
+		m, e := agySplitModelEffort(model)
+		if e != "" {
+			model, effort = m, e
+		}
+	}
+	o := Options{Model: model, Effort: effort}
+	o.Mode, o.Permissions = agyPermissionOptions(mode)
+	return o
+}
+
+// agyPermissionReply builds the ACP JSON-RPC response for session/request_permission.
+func agyPermissionReply(request map[string]any, decision string) (map[string]any, error) {
+	if decision == "cancel" {
+		return map[string]any{
+			"jsonrpc": "2.0",
+			"id":      request["id"],
+			"result":  map[string]any{"outcome": map[string]any{"outcome": "cancelled"}},
+		}, nil
+	}
+	options := asList(obj(request["params"])["options"])
+	pick := func(kinds ...string) string {
+		for _, want := range kinds {
+			for _, raw := range options {
+				o := obj(raw)
+				if str(o["kind"]) == want && str(o["optionId"]) != "" {
+					return str(o["optionId"])
+				}
+			}
+		}
+		return ""
+	}
+	var optionID string
+	switch decision {
+	case "allow":
+		optionID = pick("allow_once", "allow_always")
+		if optionID == "" {
+			optionID = "allow_once"
+		}
+	case "allowAlways":
+		optionID = pick("allow_always", "allow_once")
+		if optionID == "" {
+			optionID = "allow_always"
+		}
+	case "deny":
+		optionID = pick("reject_once", "reject_always")
+		if optionID == "" {
+			optionID = "reject_once"
+		}
+	default:
+		return nil, errors.New("decision must be allow, allowAlways, deny or cancel")
+	}
+	return map[string]any{
+		"jsonrpc": "2.0",
+		"id":      request["id"],
+		"result": map[string]any{
+			"outcome": map[string]any{
+				"outcome":  "selected",
+				"optionId": optionID,
+			},
+		},
+	}, nil
+}
+
+// agyRejectClosedFork returns true when an ACP notification or server request
+// belongs to a side-chat fork session this runtime already closed. Other
+// non-main sessionIds (such as subagent or workflow agent permission prompts
+// forwarded by agy acp) are not filtered so they still reach the approval card.
+func agyRejectClosedFork(r *runtime, v map[string]any) bool {
+	if len(r.closedForks) == 0 {
+		return false
+	}
+	sid := str(obj(v["params"])["sessionId"])
+	if sid == "" || !r.closedForks[sid] {
+		return false
+	}
+	method := str(v["method"])
+	if v["id"] != nil && method != "" {
+		if method == "session/request_permission" {
+			_ = r.proc.Input(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      v["id"],
+				"result":  map[string]any{"outcome": map[string]any{"outcome": "cancelled"}},
+			})
+		} else {
+			_ = r.proc.Input(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      v["id"],
+				"error":   map[string]any{"code": -32601, "message": "Session closed"},
+			})
+		}
+	}
+	return true
+}
+
+// agyReceive handles one message from an `agy acp` engine (m.mu held).
+func (m *Manager) agyReceive(r *runtime, v map[string]any) {
+	id := str(v["id"])
+	method := str(v["method"])
+	params := obj(v["params"])
+
+	// Response to our own lifecycle requests (init, session, turn:*).
+	if id != "" && method == "" {
+		switch {
+		case id == "init":
+			if v["error"] != nil {
+				m.emit(r.session.ID, "error", v["error"])
+				m.status(r, "error")
+				return
+			}
+			reqMethod := "session/new"
+			reqParams := map[string]any{"cwd": r.session.Cwd, "mcpServers": []any{}}
+			if r.session.NativeID != "" {
+				reqMethod = "session/resume"
+				reqParams["sessionId"] = r.session.NativeID
+			} else if r.fork != nil {
+				reqMethod = "session/fork"
+				reqParams["sessionId"] = r.fork.From
+			}
+			_ = r.proc.Input(map[string]any{"jsonrpc": "2.0", "id": "session", "method": reqMethod, "params": reqParams})
+			return
+		case id == "session":
+			if v["error"] != nil {
+				m.emit(r.session.ID, "error", v["error"])
+				m.status(r, "error")
+				return
+			}
+			res := obj(v["result"])
+			sid := str(res["sessionId"])
+			if sid == "" {
+				sid = r.session.NativeID
+			}
+			if sid == "" {
+				m.emit(r.session.ID, "error", map[string]any{"message": "missing native session ID"})
+				m.status(r, "error")
+				return
+			}
+			r.effective = agySessionOptions(res)
+			oldID := r.session.ID
+			r.session.NativeID = sid
+			r.session.ID = nativeKey(r.session.Agent, sid)
+			if oldID != r.session.ID {
+				m.moveSessionRows(oldID, r.session.ID)
+			}
+			m.forked(r, oldID)
+			if r.session.Updated == "" {
+				r.session.Updated = time.Now().UTC().Format(time.RFC3339)
+			}
+			r.ready = true
+			if p, ok := r.proc.(interface{ MarkReady() }); ok {
+				p.MarkReady()
+			}
+			m.status(r, "idle")
+			chosen := m.options(r.session.ID)
+			if chosen != (Options{}) {
+				go m.agySyncOptions(r.session.ID, r.session.NativeID)
+			}
+			return
+		case strings.HasPrefix(id, "turn:"):
+			r.agyDeltaChan = ""
+			m.flushDelta(r)
+			failed := false
+			if v["error"] != nil {
+				failed = true
+				if !r.interrupted {
+					m.emit(r.session.ID, "error", v["error"])
+				}
+			} else {
+				res := obj(v["result"])
+				stopReason := str(res["stopReason"])
+				if stopReason == "cancelled" || stopReason == "error" || stopReason == "refusal" {
+					failed = true
+				}
+				m.recordAgyTurnUsageLocked(r, obj(res["usage"]))
+			}
+			if r.effective.Mode == "plan" && !failed && !r.interrupted && strings.TrimSpace(r.reply) != "" {
+				r.planReady = true
+			}
+			r.turn = false
+			r.pending = map[string]any{}
+			r.phase = ""
+			r.detail, r.detailKind = "", ""
+			if !r.began.IsZero() {
+				out, _ := r.usage["output_tokens"].(float64)
+				if out == 0 {
+					out = r.turnOut
+				}
+				if out > 0 {
+					r.average = out / time.Since(r.began).Seconds()
+				}
+			}
+			m.saveAgyTelemetryLocked(r)
+			m.status(r, "idle")
+			m.turnEnded(r, failed)
+			return
+		}
+		if v["error"] != nil {
+			m.emit(r.session.ID, "error", v["error"])
+		}
+		return
+	}
+
+	// Agent-to-client requests (approvals).
+	if v["id"] != nil && method != "" {
+		if method == "session/request_permission" {
+			key := fmt.Sprint(v["id"])
+			r.pending[key] = v
+			m.emit(r.session.ID, "approval", m.approvalData(r, key, v))
+			m.status(r, "waiting")
+			return
+		}
+		// Decline unknown client-capability requests cleanly so ACP never stalls.
+		_ = r.proc.Input(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      v["id"],
+			"error":   map[string]any{"code": -32601, "message": "Method not supported by Agent Workbench: " + method},
+		})
+		return
+	}
+
+	// Server notifications (`session/update`).
+	if method == "session/update" {
+		update := obj(params["update"])
+		switch str(update["sessionUpdate"]) {
+		case "agent_message_chunk":
+			if r.turn {
+				if txt := str(obj(update["content"])["text"]); txt != "" {
+					r.reply += txt
+				}
+			}
+		case "session_info_update":
+			if sid := str(params["sessionId"]); sid == "" || r.session.NativeID == "" || sid == r.session.NativeID {
+				if title := str(update["title"]); title != "" {
+					m.renamed(r, title)
+				}
+			}
+		case "config_option_update":
+			r.effective = agyConfigOptionsApply(r.effective, asList(update["configOptions"]))
+		case "current_mode_update":
+			if mode := str(update["currentModeId"]); mode != "" {
+				r.effective.Mode, r.effective.Permissions = agyPermissionOptions(mode)
+			}
+		case "usage_update":
+			used, _ := update["used"].(float64)
+			size, _ := update["size"].(float64)
+			if used > 0 || size > 0 {
+				ctx := map[string]any{"used": used, "estimated": false}
+				if size > 0 {
+					ctx["window"] = size
+					if r.effective.Model != "" {
+						m.store.setting("context-window:"+r.effective.Model, size)
+					}
+				}
+				r.context = ctx
+			}
+			if !r.turn {
+				r.agyDeltaChan = ""
+				m.flushDelta(r)
+				m.saveAgyTelemetryLocked(r)
+			}
+		case "available_commands_update":
+			cmds := asList(update["availableCommands"])
+			if len(cmds) > 0 {
+				m.store.cacheSet(m.agyCommandsKey(r.session.Cwd), cmds)
+			}
+		}
+		if !r.turn && len(r.pending) == 0 && r.session.Status == "waiting" {
+			m.status(r, "idle")
+		}
+	}
+}
+
+func (m *Manager) agyCommandsKey(cwd string) string {
+	return "agy-commands:" + m.cacheKey("agy") + ":" + cwd
+}
+
+// agyDeltaItem assigns a per-segment item id ("delta:agy:<n>") to Antigravity
+// streaming deltas so channel transitions (thinking -> reply -> thinking) and
+// interleaved tool calls create separate blocks in chronological order while
+// preserving the "delta:" key prefix expected by history reconciliation.
+func agyDeltaItem(r *runtime, d delta) delta {
+	if r == nil || r.session.Agent != "agy" || d.Item != "" {
+		return d
+	}
+	if r.agyDeltaChan != d.Channel {
+		r.agyDeltaSeg++
+		r.agyDeltaChan = d.Channel
+	}
+	d.Item = fmt.Sprintf("delta:agy:%d", r.agyDeltaSeg)
+	return d
+}
+
+// recordAgyTurnUsageLocked records token counts returned by ACP session/prompt
+// using the same keys as Claude/native agy usage scans (m.mu held).
+func (m *Manager) recordAgyTurnUsageLocked(r *runtime, u map[string]any) {
+	if len(u) == 0 {
+		return
+	}
+	in := num(u["inputTokens"])
+	out := num(u["outputTokens"])
+	cacheRead := num(u["cachedReadTokens"])
+	cacheWrite := num(u["cachedWriteTokens"])
+	thought := num(u["thoughtTokens"])
+	if in == 0 && out == 0 && cacheRead == 0 && cacheWrite == 0 && thought == 0 {
+		return
+	}
+	turnUsage := map[string]any{
+		"input_tokens":            in,
+		"output_tokens":           out,
+		"cache_read_input_tokens": cacheRead,
+	}
+	if cacheWrite > 0 {
+		turnUsage["cache_creation_input_tokens"] = cacheWrite
+	}
+	if thought > 0 {
+		turnUsage["thought_tokens"] = thought
+	}
+	r.usage = turnUsage
+	if r.total == nil {
+		r.total = map[string]any{}
+		var saved Telemetry
+		m.store.readSetting("telemetry:"+r.session.ID, &saved)
+		for k, val := range saved.Total {
+			r.total[k] = val
+		}
+	}
+	add := func(k string, n float64) {
+		if n == 0 {
+			return
+		}
+		old, _ := r.total[k].(float64)
+		r.total[k] = old + n
+	}
+	add("input_tokens", in)
+	add("output_tokens", out)
+	add("cache_read_input_tokens", cacheRead)
+	add("cache_creation_input_tokens", cacheWrite)
+	add("thought_tokens", thought)
+	if r.context == nil {
+		if used := in + cacheRead + cacheWrite; used > 0 {
+			r.context = map[string]any{"used": used, "estimated": false}
+		}
+	}
+}
+
+func (m *Manager) saveAgyTelemetryLocked(r *runtime) {
+	var saved Telemetry
+	m.store.readSetting("telemetry:"+r.session.ID, &saved)
+	ctx := r.context
+	if ctx == nil {
+		ctx = saved.Context
+	}
+	total := r.total
+	last := r.usage
+	updated := saved.Updated
+	if total != nil {
+		updated = time.Now().UTC().Format(time.RFC3339)
+	} else {
+		total = saved.Total
+		if last == nil {
+			last = saved.Last
+		}
+	}
+	m.store.setting("telemetry:"+r.session.ID, Telemetry{
+		Total:     total,
+		Last:      last,
+		Context:   ctx,
+		Effective: r.effective,
+		Average:   r.average,
+		Updated:   updated,
+		Scope:     "Native CLI session totals",
+	})
+}
+
+// agySyncOptions applies the session's chosen model, effort and mode to a
+// running ACP engine. Runs one at a time per session (r.syncMu).
+func (m *Manager) agySyncOptions(id, native string) {
+	m.mu.Lock()
+	r := m.find(id)
+	m.mu.Unlock()
+	if r == nil {
+		return
+	}
+	r.syncMu.Lock()
+	defer r.syncMu.Unlock()
+	_ = m.agyApplyOptions(id, native)
+}
+
+func (m *Manager) agyApplyOptions(id, native string) error {
+	m.mu.Lock()
+	r := m.find(id)
+	if r == nil || r.proc == nil || !r.ready {
+		m.mu.Unlock()
+		return nil
+	}
+	o := m.options(r.session.ID)
+	prev := r.applied
+	if native == "" {
+		native = r.session.NativeID
+	}
+	m.mu.Unlock()
+	if native == "" {
+		return nil
+	}
+	if o.Model != "" && o.Model != prev.Model {
+		res, err := m.rpc(id, "session/set_config_option", map[string]any{
+			"sessionId": native,
+			"configId":  "model",
+			"value":     o.Model,
+		})
+		if err != nil {
+			// Fall back to session/set_model if the server expects a full modelId.
+			if _, err2 := m.rpc(id, "session/set_model", map[string]any{
+				"sessionId": native,
+				"modelId":   o.Model,
+			}); err2 != nil {
+				return err
+			}
+		} else if opts := asList(res["configOptions"]); len(opts) > 0 {
+			m.mu.Lock()
+			r.effective = agyConfigOptionsApply(r.effective, opts)
+			m.mu.Unlock()
+		}
+	}
+	if o.Effort != "" && o.Effort != prev.Effort {
+		res, err := m.rpc(id, "session/set_config_option", map[string]any{
+			"sessionId": native,
+			"configId":  "thought_level",
+			"value":     o.Effort,
+		})
+		if err != nil {
+			return err
+		}
+		if opts := asList(res["configOptions"]); len(opts) > 0 {
+			m.mu.Lock()
+			r.effective = agyConfigOptionsApply(r.effective, opts)
+			m.mu.Unlock()
+		}
+	}
+	if modeID := agyModeID(o); modeID != "" && modeID != agyModeID(prev) {
+		if _, err := m.rpc(id, "session/set_mode", map[string]any{
+			"sessionId": native,
+			"modeId":    modeID,
+		}); err != nil {
+			return err
+		}
+	}
+	m.mu.Lock()
+	r.applied = o
+	if modeID := agyModeID(o); modeID != "" {
+		r.effective.Mode, r.effective.Permissions = agyPermissionOptions(modeID)
+	}
+	r.effective = mergeOptions(r.effective, o)
+	m.mu.Unlock()
+	return nil
+}
+
+// agySideNativeIDs returns native conversation IDs currently held by active
+// agy side chats so the main sidebar hides them while they live.
+func (m *Manager) agySideNativeIDs() map[string]bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]bool{}
+	for _, sc := range m.sides {
+		if sc.Agent != "agy" || sc.Status == "closed" {
+			continue
+		}
+		if sc.native != "" {
+			out[sc.native] = true
+		}
+		for id, active := range sc.threads {
+			if active && id != "" {
+				out[id] = true
+			}
+		}
+	}
+	return out
+}

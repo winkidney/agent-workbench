@@ -22,16 +22,18 @@ type NativeCatalog struct {
 	cached                []Session
 	paths                 map[string]string
 	updated               time.Time
-	CodexHome, ClaudeHome string
+	CodexHome, ClaudeHome, AgyHome string
 	// Where Codex keeps its databases, when not in its home
 	// (CODEX_SQLITE_HOME).
 	CodexSQLiteHome string
 	// startCodex starts a read-only app-server (the manager's chosen
 	// program and home); replaced in tests.
 	startCodex func(name string) (*codexClient, error)
+	// startAgy starts a read-only agy acp server; replaced in tests.
+	startAgy func(name string) (*agyClient, error)
 	// What the last refreshes read: Codex's threads for its index's stamp,
-	// Claude's transcripts by path for their size and time, and the list's
-	// positions by id.
+	// Claude's transcripts by path for their size and time, Antigravity's
+	// summaries for its database stamp, and the list's positions by id.
 	codexRows  []Session
 	codexPaths map[string]string
 	codexSeen  string
@@ -39,7 +41,11 @@ type NativeCatalog struct {
 	codexOrigins map[string]string
 	claudeFiles  map[string]claudeFile
 	claudeOrder  []string
-	byID         map[string]int
+	agyRows         []Session
+	agyPaths        map[string]string
+	agySeen         string
+	agyHistoryCache map[string]agyCachedHistory
+	byID            map[string]int
 }
 
 func NewNativeCatalog() *NativeCatalog {
@@ -51,7 +57,8 @@ func NewNativeCatalog() *NativeCatalog {
 	if b == "" {
 		b = filepath.Join(home, ".claude")
 	}
-	return &NativeCatalog{CodexHome: a, ClaudeHome: b, CodexSQLiteHome: os.Getenv("CODEX_SQLITE_HOME"), paths: map[string]string{}, startCodex: startCodexClient}
+	c := defaultAgyHome()
+	return &NativeCatalog{CodexHome: a, ClaudeHome: b, AgyHome: c, CodexSQLiteHome: os.Getenv("CODEX_SQLITE_HOME"), paths: map[string]string{}, startCodex: startCodexClient, startAgy: startAgyClient}
 }
 
 // codexStatePath is Codex's thread index.
@@ -104,14 +111,19 @@ func (c *NativeCatalog) refreshLocked() error {
 		return err
 	}
 	claudeChanged := c.claudeRowsLocked()
+	agyChanged, _ := c.agyRowsLocked()
 	c.updated = time.Now()
-	if !codexChanged && !claudeChanged && c.cached != nil {
+	if !codexChanged && !claudeChanged && !agyChanged && c.cached != nil {
 		return nil
 	}
-	out := make([]Session, 0, len(c.codexRows)+len(c.claudeOrder))
+	out := make([]Session, 0, len(c.codexRows)+len(c.claudeOrder)+len(c.agyRows))
 	out = append(out, c.codexRows...)
+	out = append(out, c.agyRows...)
 	paths := make(map[string]string, cap(out))
 	for id, p := range c.codexPaths {
+		paths[id] = p
+	}
+	for id, p := range c.agyPaths {
 		paths[id] = p
 	}
 	for _, f := range c.claudeOrder {
@@ -563,10 +575,14 @@ func (c *NativeCatalog) Find(id string) (Session, bool) {
 	return Session{}, false
 }
 func (c *NativeCatalog) Busy(s Session) bool {
-	if s.Agent == "codex" {
+	switch s.Agent {
+	case "codex":
 		return fileLocked(filepath.Join(c.CodexHome, "thread-writer-locks", s.NativeID+".lock"))
+	case "agy":
+		return fileLocked(filepath.Join(c.AgyHome, "presence", s.NativeID+".lock"))
+	default:
+		return c.ClaudeBusyExcept(s, nil)
 	}
-	return c.ClaudeBusyExcept(s, nil)
 }
 
 // ClaudeBusyExcept is whether a live Claude process other than ours (the
@@ -627,9 +643,16 @@ func (c *NativeCatalog) claudeOwnerWith(s Session, ours func(pid int) bool, foun
 	return "", false
 }
 func (c *NativeCatalog) History(s Session, before string, limit int) (HistoryPage, error) {
+	return c.HistoryWithState(s, before, limit, false, false)
+}
+
+func (c *NativeCatalog) HistoryWithState(s Session, before string, limit int, own, running bool) (HistoryPage, error) {
 	_, err := c.List()
 	if err != nil {
 		return HistoryPage{}, err
+	}
+	if s.Agent == "agy" {
+		return c.agyHistory(s, before, limit, own, running)
 	}
 	if s.Agent == "codex" {
 		page, err := c.codexHistory(s, before, limit)
@@ -941,6 +964,29 @@ func (m *Manager) NativeList() ([]Session, error) {
 	}
 	m.mu.Lock()
 	m.attachPendingForks()
+	sideNatives := map[string]bool{}
+	for _, sc := range m.sides {
+		if sc.Agent == "agy" && sc.Status != "closed" {
+			if sc.native != "" {
+				sideNatives[sc.native] = true
+			}
+			for id, active := range sc.threads {
+				if active && id != "" {
+					sideNatives[id] = true
+				}
+			}
+		}
+	}
+	if len(sideNatives) > 0 {
+		filtered := make([]Session, 0, len(list))
+		for _, s := range list {
+			if s.Agent == "agy" && sideNatives[s.NativeID] {
+				continue
+			}
+			filtered = append(filtered, s)
+		}
+		list = filtered
+	}
 	for i, s := range list {
 		if related := m.activity.Related(s.ID); len(related) > 0 {
 			list[i].Related = related

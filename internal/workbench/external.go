@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"hash/fnv"
 	"io"
 	"os"
@@ -25,6 +26,10 @@ type activityState struct {
 }
 
 func (st *activityState) apply(agent string, line []byte) {
+	if agent == "agy" {
+		st.applyAgy(line)
+		return
+	}
 	if agent == "codex" {
 		if !bytes.Contains(line, []byte(`"event_msg"`)) || !(bytes.Contains(line, []byte(`"task_started"`)) || bytes.Contains(line, []byte(`"task_complete"`)) || bytes.Contains(line, []byte(`"turn_aborted"`))) {
 			return
@@ -339,6 +344,16 @@ func (t *externalTail) poll() *externalUpdate {
 // read-only app-server, or the newest Claude branch records from an index
 // that only reads appended bytes.
 func (t *externalTail) tail(s Session, path string, running bool) ([]Event, error) {
+	if s.Agent == "agy" {
+		events, err := readAgyTranscriptHistory(path, s)
+		if err != nil {
+			return nil, err
+		}
+		if len(events) > 80 {
+			events = events[len(events)-80:]
+		}
+		return events, nil
+	}
 	if s.Agent == "codex" {
 		if t.codex == nil {
 			c, err := t.m.catalog.startCodex("workbench_follow")
@@ -427,6 +442,11 @@ func eventKey(e Event) string {
 			Turn struct {
 				ID string `json:"id"`
 			} `json:"turn"`
+			Update struct {
+				SessionUpdate string `json:"sessionUpdate"`
+				ToolCallID    string `json:"toolCallId"`
+				HistoryIndex  *int   `json:"historyIndex"`
+			} `json:"update"`
 		} `json:"params"`
 	}
 	if json.Unmarshal(e.Data, &v) != nil {
@@ -439,6 +459,10 @@ func eventKey(e Event) string {
 		return "item:" + v.Params.Item.ID
 	case v.Params.Turn.ID != "":
 		return "turn:" + v.Params.Turn.ID
+	case v.Params.Update.HistoryIndex != nil:
+		return fmt.Sprintf("agy:%d", *v.Params.Update.HistoryIndex)
+	case v.Params.Update.ToolCallID != "":
+		return "tool:" + v.Params.Update.SessionUpdate + ":" + v.Params.Update.ToolCallID
 	}
 	return ""
 }

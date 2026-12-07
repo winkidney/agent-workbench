@@ -38,8 +38,8 @@ func (o AgentOptions) pairs() [][2]string {
 
 func checkAgentOptions(all map[string]AgentOptions) error {
 	for agent, o := range all {
-		if agent != "claude" && agent != "codex" {
-			return fmt.Errorf("options.%s: only [options.claude] and [options.codex]", agent)
+		if !validAgent(agent) {
+			return fmt.Errorf("options.%s: only [options.claude], [options.codex] and [options.agy]", agent)
 		}
 		for _, kv := range o.pairs() {
 			if strings.ContainsAny(kv[1], "\n\r\"\\") || len(kv[1]) > 100 {

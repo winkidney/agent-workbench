@@ -64,8 +64,11 @@ func stripANSI(s string) string { return ansi.ReplaceAllString(s, "") }
 // loginArgs are the CLI's own login command. Claude: claudeai (a Claude
 // subscription, the default), console (API billing) or sso.
 func loginArgs(agent, method string) ([]string, error) {
-	if agent == "codex" {
+	switch agent {
+	case "codex":
 		return []string{"login", "--device-auth"}, nil
+	case "agy":
+		return []string{"acp", "--login", "--disable-telemetry"}, nil
 	}
 	switch method {
 	case "", "claudeai":
@@ -194,6 +197,22 @@ func (f *loginFlow) read(agent, chunk string) {
 		}
 		if f.state.URL != "" && f.state.Code != "" {
 			f.state.State = "waiting"
+		}
+		return
+	}
+	if agent == "agy" {
+		for _, u := range firstURL.FindAllString(text, -1) {
+			if strings.Contains(u, "accounts.google.com") || strings.Contains(u, "oauth") {
+				f.state.URL = u
+				break
+			}
+		}
+		if f.state.URL == "" {
+			f.state.URL = firstURL.FindString(text)
+		}
+		lower := strings.ToLower(text)
+		if f.state.URL != "" && (strings.Contains(lower, "paste the authorization code") || strings.Contains(lower, "press enter")) {
+			f.state.State, f.state.NeedsCode = "waiting", true
 		}
 		return
 	}

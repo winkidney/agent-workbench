@@ -40,7 +40,7 @@ import {
   type Snippet,
 } from "../composer/snippets";
 
-type Agent = "claude" | "codex";
+type Agent = "claude" | "codex" | "agy";
 const STORE = "workbench-new";
 
 function remembered(): { agent?: Agent; cwd?: string } {
@@ -106,7 +106,7 @@ export function NewSession({
     OPTION_KEYS.some((k) => (options[k] ?? "") !== (started[k] ?? ""));
   const saveAsDefault = async () => {
     if (!assistant || !started) return;
-    const agentKey = agent as "claude" | "codex";
+    const agentKey = agent as Agent;
     const table = { ...(assistant.options?.[agentKey] ?? {}) };
     for (const k of OPTION_KEYS)
       if ((options[k] ?? "") !== (started[k] ?? ""))
@@ -225,7 +225,12 @@ export function NewSession({
       setBusy(false);
     }
   };
-  const agentName = agent === "claude" ? "Claude Code" : "Codex";
+  const agentName =
+    agent === "claude"
+      ? "Claude Code"
+      : agent === "codex"
+        ? "Codex"
+        : "Antigravity";
   return (
     <div className="new-session">
       <div className="new-hero">
@@ -351,7 +356,7 @@ export function NewSession({
           <AddFiles disabled={busy} onFiles={images.add} />
           {!assistant && (
             <div className="agent-switch" role="radiogroup" aria-label="Agent">
-              {(["claude", "codex"] as Agent[]).map((a) => (
+              {(["claude", "codex", "agy"] as Agent[]).map((a) => (
                 <button
                   type="button"
                   role="radio"
@@ -366,7 +371,11 @@ export function NewSession({
                   }}
                 >
                   <AgentIcon agent={a} size={16} decorative />
-                  {a === "claude" ? "Claude" : "Codex"}
+                  {a === "claude"
+                    ? "Claude"
+                    : a === "codex"
+                      ? "Codex"
+                      : "Antigravity"}
                 </button>
               ))}
             </div>

@@ -249,6 +249,7 @@ export function RoutineDialog({
                       options={[
                         ["claude", "Claude"],
                         ["codex", "Codex"],
+                        ["agy", "Antigravity"],
                       ]}
                       onChange={(agent) => set({ agent })}
                     />

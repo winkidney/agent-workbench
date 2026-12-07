@@ -12,7 +12,7 @@ export type Session = {
   recordMissing?: boolean;
   source?: string;
   id: string;
-  agent: "claude" | "codex";
+  agent: "claude" | "codex" | "agy";
   cwd: string;
   title: string;
   nativeId: string;
@@ -559,7 +559,7 @@ export const shortPath = (p: string) => {
 
 export function resumeCommand(s: Session) {
   const cwd = `'${s.cwd.replace(/'/g, `'\\''`)}'`;
-  return s.agent === "codex"
-    ? `cd ${cwd} && codex resume ${s.nativeId}`
-    : `cd ${cwd} && claude --resume ${s.nativeId}`;
+  if (s.agent === "codex") return `cd ${cwd} && codex resume ${s.nativeId}`;
+  if (s.agent === "agy") return `cd ${cwd} && agy --resume ${s.nativeId}`;
+  return `cd ${cwd} && claude --resume ${s.nativeId}`;
 }

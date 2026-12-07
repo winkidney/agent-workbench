@@ -93,7 +93,7 @@ func unitFile(c config, exe string) string {
 		args[i] = unitQuote(a)
 	}
 	return fmt.Sprintf(`[Unit]
-Description=Agent Workbench (Claude Code and Codex)
+Description=Agent Workbench (Claude Code, Codex and Antigravity)
 
 [Service]
 Type=exec

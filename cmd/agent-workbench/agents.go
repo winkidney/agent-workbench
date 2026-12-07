@@ -30,16 +30,16 @@ const agentUsage = `usage:
   agent-workbench routine list
   agent-workbench routine rm ID
   agent-workbench assistant send ASSISTANT TEXT
-  agent-workbench assistant new --name NAME [--folder DIR] [--agent claude|codex]
+  agent-workbench assistant new --name NAME [--folder DIR] [--agent claude|codex|agy]
                                 [--sessions per-task|continuous]
   agent-workbench assistant catalog [--catalog URL]
-  agent-workbench assistant install NAME [--folder DIR] [--agent claude|codex]
+  agent-workbench assistant install NAME [--folder DIR] [--agent claude|codex|agy]
                                     [--catalog URL]
   agent-workbench assistant update NAME [--check]
   agent-workbench assistant reload
   agent-workbench assistant clone URL
   agent-workbench assistant memory
-  agent-workbench session new [--folder DIR] [--agent claude|codex] [--title T] TEXT
+  agent-workbench session new [--folder DIR] [--agent claude|codex|agy] [--title T] TEXT
 
 --to this (the default) is the session the command runs in; in a
 continuous assistant's folder it is that assistant, whose topic changes
@@ -150,7 +150,7 @@ func agentCommand(group string, args []string) error {
 	var started struct{ dir, agent, title string }
 	if group == "session" && verb == "new" {
 		flags.StringVar(&started.dir, "folder", "", "where it works (default: the current directory)")
-		flags.StringVar(&started.agent, "agent", "", "claude or codex (default: the asking session's)")
+		flags.StringVar(&started.agent, "agent", "", "claude, codex or agy (default: the asking session's)")
 		flags.StringVar(&started.title, "title", "", "its title (default: from the message)")
 	}
 	var fromCatalog struct {
@@ -162,7 +162,7 @@ func agentCommand(group string, args []string) error {
 	}
 	if group == "assistant" && verb == "install" {
 		flags.StringVar(&fromCatalog.dir, "folder", "", "its folder (default: its folder in the catalog)")
-		flags.StringVar(&fromCatalog.agent, "agent", "", "claude or codex (default: its author's)")
+		flags.StringVar(&fromCatalog.agent, "agent", "", "claude, codex or agy (default: its author's)")
 	}
 	if group == "assistant" && verb == "update" {
 		flags.BoolVar(&fromCatalog.check, "check", false, "only say what updating would do")
@@ -170,7 +170,7 @@ func agentCommand(group string, args []string) error {
 	if group == "assistant" && verb == "new" {
 		flags.StringVar(&made.name, "name", "", "its name")
 		flags.StringVar(&made.dir, "folder", "", "its folder (default: from the name)")
-		flags.StringVar(&made.agent, "agent", "", "claude or codex (default: the installed one)")
+		flags.StringVar(&made.agent, "agent", "", "claude, codex or agy (default: the installed one)")
 		flags.StringVar(&made.sessions, "sessions", "", "per-task (default) or continuous")
 	}
 	if group == "routine" && verb == "add" {
@@ -283,7 +283,7 @@ func agentCommand(group string, args []string) error {
 		for _, e := range out.Assistants {
 			agents := strings.Join(e.Agents, ", ")
 			if agents == "" {
-				agents = "claude, codex"
+				agents = "claude, codex, agy"
 			}
 			state := "not installed"
 			if e.Installed != "" {
@@ -294,7 +294,7 @@ func agentCommand(group string, args []string) error {
 		return nil
 	case "assistant install":
 		if len(rest) != 1 {
-			return errors.New("assistant install NAME [--folder DIR] [--agent claude|codex]")
+			return errors.New("assistant install NAME [--folder DIR] [--agent claude|codex|agy]")
 		}
 		var a workbench.Assistant
 		if err := c.call("POST", "assistants/install", map[string]string{"catalog": fromCatalog.catalog, "path": rest[0], "dir": fromCatalog.dir, "agent": fromCatalog.agent}, &a); err != nil {

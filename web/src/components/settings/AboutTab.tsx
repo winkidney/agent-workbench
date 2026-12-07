@@ -376,7 +376,8 @@ export function AboutTab({ active }: { active: boolean }) {
           <dd>{about.data.retentionDays ?? 7} days</dd>
           <dt>Sessions</dt>
           <dd>
-            Claude {sessions.claude ?? 0} · Codex {sessions.codex ?? 0}
+            Claude {sessions.claude ?? 0} · Codex {sessions.codex ?? 0} ·
+            Antigravity {sessions.agy ?? 0}
             {sessions.subagents ? ` · subagents ${sessions.subagents}` : ""}
           </dd>
         </dl>

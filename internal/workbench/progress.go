@@ -52,6 +52,25 @@ func trackProgress(r *runtime, v map[string]any) {
 		}
 	case "turn/completed":
 		r.phase = ""
+	case "session/update":
+		u := obj(p["update"])
+		switch str(u["sessionUpdate"]) {
+		case "agent_message_chunk":
+			add(estimate(str(obj(u["content"])["text"])))
+			r.phase = "responding"
+		case "agent_thought_chunk":
+			add(estimate(str(obj(u["content"])["text"])))
+			r.phase = "thinking"
+		case "tool_call":
+			r.phase = "tool"
+		case "tool_call_update":
+			switch str(u["status"]) {
+			case "completed", "failed":
+				r.phase = "requesting"
+			default:
+				r.phase = "tool"
+			}
+		}
 	}
 	switch str(v["type"]) {
 	case "stream_event":

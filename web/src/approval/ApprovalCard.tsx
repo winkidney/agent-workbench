@@ -166,6 +166,46 @@ export function parseRequest(
       always: list(req.permission_suggestions).length > 0,
     };
   }
+  if (agent === "agy") {
+    const method = text(v.method);
+    const p = record(v.params);
+    if (method !== "session/request_permission") return { kind: "unknown" };
+    const tc = record(p.toolCall);
+    const opts = list(p.options).map(record);
+    const always = opts.some((o) => text(o.kind) === "allow_always");
+    const rawInput = record(tc.rawInput ?? tc.args);
+    const input: Record<string, unknown> = { ...rawInput };
+    if (typeof rawInput.CommandLine === "string" && input.command === undefined) {
+      input.command = rawInput.CommandLine;
+    }
+    if (typeof rawInput.Path === "string" && input.file_path === undefined) {
+      input.file_path = rawInput.Path;
+    }
+    const kind = text(tc.kind);
+    const title = text(tc.title);
+    const name =
+      kind === "execute"
+        ? "Shell"
+        : kind === "edit"
+          ? "Edit"
+          : kind === "read"
+            ? "Read"
+            : title || kind || "Tool";
+    if (kind === "execute" && title && input.command === undefined) {
+      input.command = title;
+    }
+    return {
+      kind: "tool",
+      tool: {
+        name,
+        input: Object.keys(input).length ? input : tc.rawInput,
+        status: "running",
+        nativeType: kind || undefined,
+        raw: tc,
+      },
+      always,
+    };
+  }
   const method = text(v.method);
   const p = record(v.params);
   if (method === "item/permissions/requestApproval")

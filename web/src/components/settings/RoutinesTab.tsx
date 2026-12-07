@@ -88,7 +88,7 @@ export function RoutinesTab({
       return t.background
         ? `In the background, as ${t.assistant}`
         : "To the assistant " + t.assistant;
-    return `New ${t.agent === "claude" ? "Claude" : "Codex"} session in ${t.cwd}`;
+    return `New ${t.agent === "claude" ? "Claude" : t.agent === "codex" ? "Codex" : "Antigravity"} session in ${t.cwd}`;
   };
   // Who made it, when not the user in this page.
   const made = (r: Routine) => {

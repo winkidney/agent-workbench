@@ -75,6 +75,47 @@ describe("quota summaries", () => {
       { label: "Weekly", left: 27 },
     ]);
   });
+  it("parses Antigravity usage groups with 5h and weekly buckets", () => {
+    const resets = new Date(reset * 1000).toISOString();
+    const usage = {
+      groups: [
+        {
+          name: "Gemini Models",
+          buckets: [
+            {
+              id: "gemini-5h",
+              window: "5h",
+              remaining_fraction: 0.92,
+              reset_time: resets,
+            },
+            {
+              id: "gemini-weekly",
+              window: "weekly",
+              remaining_fraction: 0.75,
+              reset_time: resets,
+            },
+          ],
+        },
+        {
+          name: "Claude and GPT models",
+          buckets: [
+            {
+              id: "3p-5h",
+              window: "5h",
+              remaining_fraction: 1,
+              reset_time: "1970-01-01T00:00:00Z",
+            },
+          ],
+        },
+      ],
+    };
+    const summary = quotaSummary("agy", usage, now);
+    expect(summary.map(({ label, left }) => ({ label, left }))).toEqual([
+      { label: "5h", left: 92 },
+      { label: "Weekly", left: 75 },
+    ]);
+    expect(summary.every((q) => q.reset?.endsWith("(in 1d 2h 10m)"))).toBe(true);
+  });
   it("hides absent, invalid and expired windows", () => {
     expect(quotaSummary("codex", undefined, now)).toEqual([]);
     expect(quotaSummary("claude", {}, now)).toEqual([]);

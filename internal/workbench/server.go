@@ -390,7 +390,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, m.AgentsView())
 	case strings.HasPrefix(path, "agents/") && (strings.HasSuffix(path, "/check") || strings.Contains(path, "/login")):
 		parts := strings.Split(path, "/")
-		if len(parts) < 3 || (parts[1] != "codex" && parts[1] != "claude") {
+		if len(parts) < 3 || !validAgent(parts[1]) {
 			http.NotFound(w, r)
 			return
 		}
@@ -473,7 +473,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, result)
 	case strings.HasPrefix(path, "agents/"):
 		parts := strings.Split(path, "/")
-		if len(parts) != 3 || (parts[1] != "codex" && parts[1] != "claude") {
+		if len(parts) != 3 || !validAgent(parts[1]) {
 			http.NotFound(w, r)
 			return
 		}
@@ -960,7 +960,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		live := rt.turn
 		own := rt.proc != nil
 		m.mu.Unlock()
-		v, err := m.catalog.History(native, r.URL.Query().Get("before"), limit)
+		v, err := m.catalog.HistoryWithState(native, r.URL.Query().Get("before"), limit, own, live)
 		if errors.Is(err, errNoTranscript) && (own || rt.fork != nil) {
 			// A new session's engine runs here but Claude has not written
 			// its transcript yet: nothing to show before the live events.

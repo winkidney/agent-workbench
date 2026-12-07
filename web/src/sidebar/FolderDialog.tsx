@@ -14,6 +14,7 @@ type Result = {
   // Of those, codex exec runs (listed under Other).
   automated: number;
   claude: number;
+  agy?: number;
   skipped: Skip[];
   failed: Skip[];
 };
@@ -59,7 +60,8 @@ export function FolderDialog({
     }
   };
   const verb = op === "delete" ? "Delete" : "Archive";
-  const nothing = plan && plan.codex === 0 && plan.claude === 0;
+  const nothing =
+    plan && plan.codex === 0 && plan.claude === 0 && (plan.agy ?? 0) === 0;
   return (
     <Dialog
       open
@@ -95,6 +97,12 @@ export function FolderDialog({
                       : "archived (Archived at the bottom of the sidebar brings them back)."}
                   </li>
                 )}
+                {(plan.agy ?? 0) > 0 && (
+                  <li>
+                    {count(plan.agy!, "Antigravity session")} will be deleted
+                    from Antigravity. This cannot be undone.
+                  </li>
+                )}
                 {plan.claude > 0 && (
                   <li>
                     {count(plan.claude, "Claude session")} will be hidden from
@@ -117,12 +125,14 @@ export function FolderDialog({
             <p>
               {done.codex > 0 &&
                 `${op === "delete" ? "Deleted" : "Archived"} ${count(done.codex, "Codex session")}${done.automated > 0 ? ` (${done.automated.toLocaleString()} codex exec runs)` : ""}. `}
+              {(done.agy ?? 0) > 0 &&
+                `Deleted ${count(done.agy!, "Antigravity session")}. `}
               {done.claude > 0 &&
-                `Hid ${count(done.claude, "Claude session")}. `}
+                `Hid ${count(done.claude, "session")}. `}
               {done.skipped.length > 0 &&
                 `Skipped ${count(done.skipped.length, "session")} at work or in another client.`}
-              {done.codex + done.claude + done.skipped.length === 0 &&
-                "Nothing changed."}
+              {done.codex + (done.agy ?? 0) + done.claude + done.skipped.length ===
+                0 && "Nothing changed."}
             </p>
             {done.failed.length > 0 && (
               <>

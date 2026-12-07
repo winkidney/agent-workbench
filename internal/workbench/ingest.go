@@ -77,6 +77,34 @@ func addExported(turns []exportTurn, e Event) []exportTurn {
 		t.Reply = append(t.Reply, line)
 		return turns
 	}
+	// Antigravity (ACP): session/update notifications.
+	if str(v["method"]) == "session/update" {
+		u := obj(obj(v["params"])["update"])
+		switch str(u["sessionUpdate"]) {
+		case "user_message_chunk":
+			c := obj(u["content"])
+			txt := str(c["text"])
+			if str(c["type"]) == "image" {
+				txt = "[image]"
+			}
+			if strings.TrimSpace(txt) != "" {
+				return append(turns, exportTurn{Time: e.Time, User: txt})
+			}
+		case "agent_message_chunk":
+			return reply(strings.TrimSpace(str(obj(u["content"])["text"])))
+		case "tool_call":
+			name := str(u["name"])
+			if name == "" {
+				name = str(u["title"])
+			}
+			b, _ := json.Marshal(u["args"])
+			if string(b) == "null" {
+				b, _ = json.Marshal(u["rawInput"])
+			}
+			return reply(toolLine(name, string(b)))
+		}
+		return turns
+	}
 	// Codex: one item per record.
 	if str(v["method"]) == "item/completed" {
 		if v["workbenchChild"] != nil {

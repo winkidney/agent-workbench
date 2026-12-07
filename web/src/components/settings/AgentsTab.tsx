@@ -26,18 +26,25 @@ import { CopyValue } from "./AboutTab";
 
 type Custom = Record<AgentId, { path: boolean; home: boolean }>;
 
-const customOf = (s: AgentsSetup): Custom => ({
-  claude: { path: !!s.claude.path, home: !!s.claude.home },
-  codex: { path: !!s.codex.path, home: !!s.codex.home },
-});
+const customOf = (s: AgentsSetup): Custom =>
+  Object.fromEntries(
+    AGENT_IDS.map((id) => [
+      id,
+      { path: !!s[id]?.path, home: !!s[id]?.home },
+    ]),
+  ) as Custom;
 
 // What a draft saves: a field left on Automatic saves nothing.
 function effective(draft: AgentsSetup, custom: Custom): AgentsSetup {
-  const one = (id: AgentId): AgentSetup => ({
-    path: custom[id].path ? (draft[id].path ?? "").trim() : "",
-    home: custom[id].home ? (draft[id].home ?? "").trim() : "",
-  });
-  return { claude: one("claude"), codex: one("codex") };
+  return Object.fromEntries(
+    AGENT_IDS.map((id) => [
+      id,
+      {
+        path: custom[id].path ? (draft[id]?.path ?? "").trim() : "",
+        home: custom[id].home ? (draft[id]?.home ?? "").trim() : "",
+      },
+    ]),
+  ) as AgentsSetup;
 }
 
 // Agents: which program runs each agent and where it keeps its data, and
@@ -273,83 +280,92 @@ function AgentBlock({
       </fieldset>
       <fieldset className="access-setting" disabled={disabled}>
         <legend>Home folder</legend>
-        <label className="access-option">
-          <input
-            type="radio"
-            name={`${id}-home`}
-            checked={!custom.home}
-            onChange={() => onCustom({ home: false })}
-          />
-          <span>
-            <strong>Automatic</strong>
-            <small>{automaticHome(view.home)}</small>
-          </span>
-        </label>
-        <label className="access-option">
-          <input
-            type="radio"
-            name={`${id}-home`}
-            checked={custom.home}
-            onChange={() => onCustom({ home: true })}
-          />
-          <span>
-            <strong>Choose a folder</strong>
-            <small>
-              Its own settings, login and conversations, apart from the others.
-              The sessions listed change with it.
-            </small>
-          </span>
-        </label>
-        {custom.home && (
-          <div className="access-secret">
-            <div className="secret-row">
-              <Input
-                aria-label={`${name} home folder`}
-                spellCheck={false}
-                autoCapitalize="off"
-                placeholder={
-                  id === "codex" ? "~/.codex-work" : "~/.claude-work"
-                }
-                value={draft.home ?? ""}
-                onChange={(e) => onDraft({ home: e.target.value })}
+        {view.home.readOnly ? (
+          <p className="subtle">
+            {view.home.default} · Managed by {name} (custom home folders are not
+            supported).
+          </p>
+        ) : (
+          <>
+            <label className="access-option">
+              <input
+                type="radio"
+                name={`${id}-home`}
+                checked={!custom.home}
+                onChange={() => onCustom({ home: false })}
               />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setBrowsing(!browsing)}
-              >
-                <FolderOpen size={14} /> Browse
-              </Button>
-            </div>
-            {browsing && (
-              <div className="agent-browser">
-                <DirBrowser
-                  start={draft.home || "~"}
-                  hidden
-                  onPick={(p) => {
-                    onDraft({ home: p });
-                    setBrowsing(false);
-                  }}
-                  onCancel={() => setBrowsing(false)}
-                />
+              <span>
+                <strong>Automatic</strong>
+                <small>{automaticHome(view.home)}</small>
+              </span>
+            </label>
+            <label className="access-option">
+              <input
+                type="radio"
+                name={`${id}-home`}
+                checked={custom.home}
+                onChange={() => onCustom({ home: true })}
+              />
+              <span>
+                <strong>Choose a folder</strong>
+                <small>
+                  Its own settings, login and conversations, apart from the
+                  others. The sessions listed change with it.
+                </small>
+              </span>
+            </label>
+            {custom.home && (
+              <div className="access-secret">
+                <div className="secret-row">
+                  <Input
+                    aria-label={`${name} home folder`}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                    placeholder={
+                      id === "codex" ? "~/.codex-work" : "~/.claude-work"
+                    }
+                    value={draft.home ?? ""}
+                    onChange={(e) => onDraft({ home: e.target.value })}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setBrowsing(!browsing)}
+                  >
+                    <FolderOpen size={14} /> Browse
+                  </Button>
+                </div>
+                {browsing && (
+                  <div className="agent-browser">
+                    <DirBrowser
+                      start={draft.home || "~"}
+                      hidden
+                      onPick={(p) => {
+                        onDraft({ home: p });
+                        setBrowsing(false);
+                      }}
+                      onCancel={() => setBrowsing(false)}
+                    />
+                  </div>
+                )}
+                {draft.home && shown.home.error && (
+                  <p className="warn" role="status">
+                    {shown.home.error}
+                    {shown.home.error.includes("create it") &&
+                      ` (mkdir -p ${draft.home.trim()})`}
+                  </p>
+                )}
               </div>
             )}
-            {draft.home && shown.home.error && (
-              <p className="warn" role="status">
-                {shown.home.error}
-                {shown.home.error.includes("create it") &&
-                  ` (mkdir -p ${draft.home.trim()})`}
+            {view.busy > 0 && (
+              <p className="subtle">
+                {view.busy === 1
+                  ? "1 session is at work: the home folder can change when it finishes."
+                  : `${view.busy} sessions are at work: the home folder can change when they finish.`}
               </p>
             )}
-          </div>
-        )}
-        {view.busy > 0 && (
-          <p className="subtle">
-            {view.busy === 1
-              ? "1 session is at work: the home folder can change when it finishes."
-              : `${view.busy} sessions are at work: the home folder can change when they finish.`}
-          </p>
+          </>
         )}
       </fieldset>
       <SignInRow

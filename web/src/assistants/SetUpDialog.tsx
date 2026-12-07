@@ -11,7 +11,7 @@ import {
   type Language,
 } from "../lib/assistants";
 
-type Agent = "claude" | "codex";
+type Agent = "claude" | "codex" | "agy";
 
 // Assistants used before they are set up (ADR 0013): what setting up makes,
 // the personal assistant's name and agent, and the folder for those who
@@ -91,8 +91,8 @@ export function SetUpDialog({
           </ul>
           {!defaultAgent && (
             <p className="error-text" role="alert">
-              Neither Claude Code nor Codex is installed. Install one, or point
-              to it in Settings → Agents.
+              No supported agent CLI (Claude Code, Codex or Antigravity) is
+              installed. Install one, or point to it in Settings → Agents.
             </p>
           )}
           <label className="routine-field">
@@ -106,7 +106,7 @@ export function SetUpDialog({
           <div className="routine-row">
             <span className="routine-label">Agent</span>
             <div className="agent-switch" role="radiogroup" aria-label="Agent">
-              {(["claude", "codex"] as Agent[]).map((a) => (
+              {(["claude", "codex", "agy"] as Agent[]).map((a) => (
                 <button
                   type="button"
                   role="radio"
@@ -115,7 +115,11 @@ export function SetUpDialog({
                   className={agent === a ? "on" : ""}
                   onClick={() => setAgent(a)}
                 >
-                  {a === "claude" ? "Claude" : "Codex"}
+                  {a === "claude"
+                    ? "Claude"
+                    : a === "codex"
+                      ? "Codex"
+                      : "Antigravity"}
                 </button>
               ))}
             </div>

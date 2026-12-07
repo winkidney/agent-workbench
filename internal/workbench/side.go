@@ -79,6 +79,7 @@ func (m *Manager) hasSideLocked(parent string) bool {
 	return false
 }
 func (m *Manager) sideExited(r *runtime) {
+	var cleanAgy []string
 	for id, sc := range m.sides {
 		if sc.Parent != r.session.ID {
 			continue
@@ -87,9 +88,35 @@ func (m *Manager) sideExited(r *runtime) {
 			sc.cancel()
 		}
 		m.flushDelta(sc.rt)
+		if sc.Agent == "agy" {
+			if sc.native != "" {
+				cleanAgy = append(cleanAgy, sc.native)
+			}
+			for t := range sc.threads {
+				if t != "" && t != sc.native {
+					cleanAgy = append(cleanAgy, t)
+				}
+			}
+			if len(cleanAgy) > 0 {
+				if r.closedForks == nil {
+					r.closedForks = map[string]bool{}
+				}
+				for _, cid := range cleanAgy {
+					r.closedForks[cid] = true
+				}
+			}
+		}
 		sc.Status = "interrupted"
 		m.saveSide(sc)
 		delete(m.sides, id)
+	}
+	if len(cleanAgy) > 0 && m.agyClean != nil {
+		go func(ids []string) {
+			_ = m.agyClean(ids)
+			m.catalog.mu.Lock()
+			m.catalog.updated = time.Time{}
+			m.catalog.mu.Unlock()
+		}(cleanAgy)
 	}
 }
 func (m *Manager) ListSides(parent string) ([]SideChat, error) {
@@ -266,7 +293,7 @@ func (m *Manager) SendSide(id, text, requestID string) (SideSendResult, error) {
 // as the main conversation does. A Claude side answer comes in one piece.
 func (m *Manager) steerSide(sc *sideRuntime, text, requestID string) (SideSendResult, error) {
 	if sc.Agent != "codex" {
-		return SideSendResult{}, errors.New("Claude answers a side question in one piece; stop it to ask again")
+		return SideSendResult{}, errors.New(agentNames[sc.Agent] + " answers a side question in one piece; stop it to ask again")
 	}
 	// turn/steer names the running turn, known once turn/started arrives.
 	deadline := time.Now().Add(2 * time.Second)
@@ -310,7 +337,8 @@ func (m *Manager) InterruptSide(id string) error {
 	r := m.find(sc.Parent)
 	live := r != nil && r.proc != nil && r.generation == sc.generation
 	cancel := sc.cancel
-	if sc.Agent == "codex" {
+	switch sc.Agent {
+	case "codex":
 		if turn := sc.turns[sc.native]; live && sc.native != "" && turn != "" {
 			// turn/completed brings the side chat back to idle.
 			return r.proc.Input(map[string]any{"id": token(), "method": "turn/interrupt", "params": map[string]any{"threadId": sc.native, "turnId": turn}})
@@ -320,16 +348,28 @@ func (m *Manager) InterruptSide(id string) error {
 			// it, or turn/started interrupts it (sideReceive).
 			return nil
 		}
-	} else if live && sc.request != "" {
-		if err := r.proc.Input(map[string]any{"type": "control_cancel_request", "request_id": sc.request}); err != nil {
-			return err
+	case "agy":
+		if live && sc.native != "" {
+			if err := r.proc.Input(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": sc.native}}); err != nil {
+				return err
+			}
+			if cancel != nil {
+				time.AfterFunc(5*time.Second, cancel)
+			}
+			return nil
 		}
-		// Claude answers the request as cancelled; should it not, stop
-		// waiting on it anyway.
-		if cancel != nil {
-			time.AfterFunc(5*time.Second, cancel)
+	default:
+		if live && sc.request != "" {
+			if err := r.proc.Input(map[string]any{"type": "control_cancel_request", "request_id": sc.request}); err != nil {
+				return err
+			}
+			// Claude answers the request as cancelled; should it not, stop
+			// waiting on it anyway.
+			if cancel != nil {
+				time.AfterFunc(5*time.Second, cancel)
+			}
+			return nil
 		}
-		return nil
 	}
 	// Still waking the parent, or forking: nothing runs yet.
 	if cancel != nil {
@@ -411,6 +451,44 @@ func (m *Manager) runSide(ctx context.Context, sc *sideRuntime, text string) err
 		}
 		return nil
 	}
+	if sc.Agent == "agy" {
+		m.mu.Lock()
+		native := sc.native
+		parentSession := m.find(sc.Parent).session
+		m.mu.Unlock()
+		if native == "" {
+			result, err := m.rpcContext(ctx, sc.Parent, "session/fork", map[string]any{
+				"sessionId":  parentSession.NativeID,
+				"cwd":        parentSession.Cwd,
+				"mcpServers": []any{},
+			}, nil)
+			if err != nil {
+				return err
+			}
+			native = str(result["sessionId"])
+			if native == "" {
+				return errors.New("fork returned no session")
+			}
+			m.mu.Lock()
+			sc.native = native
+			sc.threads[native] = true
+			m.mu.Unlock()
+		}
+		m.mu.Lock()
+		closing := sc.Status != "running" || sc.stopped
+		m.mu.Unlock()
+		if closing {
+			return nil
+		}
+		_, err := m.rpcContext(running, sc.Parent, "session/prompt", map[string]any{
+			"sessionId": native,
+			"prompt":    []any{map[string]any{"type": "text", "text": text}},
+		}, func(key string) { sc.request = key })
+		m.mu.Lock()
+		m.flushDelta(sc.rt)
+		m.mu.Unlock()
+		return err
+	}
 	m.mu.Lock()
 	native := sc.native
 	parent := m.find(sc.Parent).session.NativeID
@@ -463,6 +541,9 @@ func (m *Manager) runSide(ctx context.Context, sc *sideRuntime, text string) err
 func (m *Manager) sideReceive(parent *runtime, v map[string]any) bool {
 	p := obj(v["params"])
 	thread := str(p["threadId"])
+	if thread == "" {
+		thread = str(p["sessionId"])
+	}
 	for _, sc := range m.sides {
 		if sc.Parent != parent.session.ID || sc.generation != parent.generation {
 			continue
@@ -520,8 +601,9 @@ func (m *Manager) sideReceive(parent *runtime, v map[string]any) bool {
 		}
 		switch d, class := classifyLive(v); class {
 		case liveDelta:
-			m.bufferDelta(sc.rt, d)
+			m.bufferDelta(sc.rt, agyDeltaItem(sc.rt, d))
 		case liveKeep:
+			sc.rt.agyDeltaChan = ""
 			m.flushDelta(sc.rt)
 			m.sideEmit(sc.ID, "native", boundJSON(v))
 		}
@@ -568,6 +650,17 @@ func (m *Manager) ReplySide(id, key, decision string, answers map[string]any) er
 		}
 	case "mcpServer/elicitation/request":
 		result = elicitationResult(decision, answers)
+	case "session/request_permission":
+		rep, err := agyPermissionReply(v, decision)
+		if err != nil {
+			return err
+		}
+		if err := r.proc.Input(rep); err != nil {
+			return err
+		}
+		delete(sc.rt.pending, key)
+		m.sideEmit(id, "approval_resolved", map[string]any{"id": key})
+		return nil
 	default:
 		return errors.New("unsupported request; close the side chat to cancel")
 	}
@@ -628,6 +721,63 @@ func (m *Manager) cleanupSide(ctx context.Context, sc *sideRuntime) error {
 			sc.cancel()
 		}
 		m.mu.Unlock()
+		return nil
+	}
+	if sc.Agent == "agy" {
+		native := sc.native
+		sending := sc.sending
+		done := sc.done
+		if sending && native != "" {
+			_ = r.proc.Input(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": native}})
+		}
+		for key, raw := range sc.rt.pending {
+			v := obj(raw)
+			if v["id"] != nil {
+				_ = r.proc.Input(map[string]any{"jsonrpc": "2.0", "id": v["id"], "result": map[string]any{"outcome": map[string]any{"outcome": "cancelled"}}})
+			}
+			delete(sc.rt.pending, key)
+		}
+		if sc.cancel != nil {
+			sc.cancel()
+		}
+		m.mu.Unlock()
+		if sending {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		m.mu.Lock()
+		var ids []string
+		for t := range sc.threads {
+			if t != "" {
+				ids = append(ids, t)
+			}
+		}
+		if native != "" && !sc.threads[native] {
+			ids = append(ids, native)
+		}
+		if len(ids) > 0 {
+			if r.closedForks == nil {
+				r.closedForks = map[string]bool{}
+			}
+			for _, cid := range ids {
+				r.closedForks[cid] = true
+			}
+		}
+		m.mu.Unlock()
+		for _, t := range ids {
+			_, _ = m.rpcContext(ctx, sc.Parent, "session/close", map[string]any{"sessionId": t}, nil)
+		}
+		if len(ids) > 0 && m.agyClean != nil {
+			if err := m.agyClean(ids); err != nil {
+				return err
+			}
+			m.catalog.mu.Lock()
+			m.catalog.updated = time.Time{}
+			m.catalog.mu.Unlock()
+		}
 		return nil
 	}
 	if sc.Agent == "claude" && sc.request != "" && sc.sending {

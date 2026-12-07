@@ -1,0 +1,276 @@
+// Antigravity CLI (agy) ACP adapter. Maps `session/update` notifications
+// (both live and replayed from `session/load` / `transcript.jsonl`) to
+// protocol-neutral transcript blocks.
+import { imageMedia } from "./claude";
+import {
+  list,
+  record,
+  text,
+  type Media,
+  type Step,
+  type StepStatus,
+  type Tool,
+  type ToolStatus,
+} from "./model";
+import type { Context, Draft } from "./reducer";
+
+function agyStatus(v: unknown, isUpdate: boolean): ToolStatus {
+  switch (text(v)) {
+    case "pending":
+    case "in_progress":
+    case "inProgress":
+      return "running";
+    case "completed":
+      return "ok";
+    case "failed":
+    case "error":
+      return "failed";
+    case "declined":
+    case "rejected":
+      return "declined";
+    case "cancelled":
+    case "interrupted":
+      return "interrupted";
+  }
+  return isUpdate ? "ok" : "running";
+}
+
+function agyToolName(u: Record<string, unknown>): string {
+  const raw = text(u.name);
+  switch (raw) {
+    case "run_command":
+      return "Shell";
+    case "read_file":
+      return "Read";
+    case "write_file":
+      return "Write";
+    case "edit_file":
+      return "Edit";
+    case "search_web":
+      return "WebSearch";
+  }
+  if (raw) return raw;
+  const kind = text(u.kind);
+  switch (kind) {
+    case "execute":
+      return "Shell";
+    case "edit":
+      return "Edit";
+    case "read":
+      return "Read";
+    case "search":
+      return "Search";
+    case "fetch":
+      return "WebFetch";
+  }
+  return text(u.title) || "Tool";
+}
+
+function agyToolInput(u: Record<string, unknown>): unknown {
+  const raw = u.args ?? u.rawInput;
+  const r = record(raw);
+  if (Object.keys(r).length > 0) {
+    // Normalize common agy tool keys so toolTitle / ToolPreview show shell
+    // commands and file paths nicely.
+    const out: Record<string, unknown> = { ...r };
+    if (typeof r.CommandLine === "string" && out.command === undefined) {
+      out.command = r.CommandLine;
+    }
+    if (typeof r.Path === "string" && out.file_path === undefined) {
+      out.file_path = r.Path;
+    }
+    return out;
+  }
+  const title = text(u.title);
+  if (title && text(u.kind) === "execute") return { command: title };
+  return raw;
+}
+
+function simpleUnifiedDiff(path: string, oldText: string, newText: string): string {
+  const lines: string[] = [];
+  if (path) {
+    lines.push(`--- a/${path}`, `+++ b/${path}`);
+  }
+  for (const l of oldText ? oldText.split("\n") : []) lines.push("-" + l);
+  for (const l of newText ? newText.split("\n") : []) lines.push("+" + l);
+  return lines.join("\n");
+}
+
+function extractToolContent(u: Record<string, unknown>): {
+  output?: string;
+  diff?: string;
+  media?: Media[];
+} {
+  const parts: string[] = [];
+  const diffs: string[] = [];
+  const media: Media[] = [];
+  for (const item of list(u.content)) {
+    const c = record(item);
+    switch (text(c.type)) {
+      case "diff": {
+        const d = simpleUnifiedDiff(
+          text(c.path),
+          text(c.oldText),
+          text(c.newText),
+        );
+        if (d) diffs.push(d);
+        break;
+      }
+      case "content": {
+        const inner = record(c.content);
+        if (text(inner.type) === "image") {
+          media.push(agyImage(inner));
+        } else if (typeof inner.text === "string" && inner.text) {
+          parts.push(inner.text);
+        }
+        break;
+      }
+      case "text":
+        if (typeof c.text === "string" && c.text) parts.push(c.text);
+        break;
+      case "image":
+        media.push(agyImage(c));
+        break;
+    }
+  }
+  if (!parts.length && u.rawOutput !== undefined) {
+    const out =
+      typeof u.rawOutput === "string"
+        ? u.rawOutput
+        : JSON.stringify(u.rawOutput, null, 2);
+    if (out) parts.push(out);
+  }
+  return {
+    output: parts.length ? parts.join("\n") : undefined,
+    diff: diffs.length ? diffs.join("\n") : undefined,
+    media: media.length ? media : undefined,
+  };
+}
+
+function agyImage(c: Record<string, unknown>): Media {
+  if (c.omitted === true) return imageMedia(c);
+  const data = text(c.data);
+  if (data) {
+    const mime = text(c.mimeType) || "image/png";
+    return { kind: "data", src: `data:${mime};base64,${data}`, mime };
+  }
+  const uri = text(c.uri || c.url);
+  return uri ? { kind: "url", url: uri } : { kind: "omitted" };
+}
+
+function settleStreaming(d: Draft) {
+  for (const k of d.keys) {
+    const b = d.blocks.get(k);
+    if (b?.streaming && !b.parent) {
+      d.blocks.set(k, { ...b, streaming: false });
+    }
+  }
+}
+
+export function applyAgy(
+  d: Draft,
+  data: Record<string, unknown>,
+  ctx: Context,
+) {
+  if (text(data.method) !== "session/update") return;
+  const u = record(record(data.params).update);
+  const kind = text(u.sessionUpdate);
+  const histIdx =
+    typeof u.historyIndex === "number" ? String(u.historyIndex) : "";
+  const seqKey = histIdx || String(ctx.seq);
+
+  switch (kind) {
+    case "user_message_chunk": {
+      const c = record(u.content);
+      const isImage = text(c.type) === "image";
+      const body = isImage ? "" : text(c.text);
+      const media = isImage ? [agyImage(c)] : undefined;
+      if (!body && !media?.length) return;
+      const key = "agy:u:" + seqKey;
+      const block = {
+        key,
+        kind: "user" as const,
+        text: body || undefined,
+        media,
+      };
+      if (!ctx.history) {
+        const local = d.find((b) => b.local === true && b.kind === "user");
+        if (local) {
+          d.replace(local.key, block);
+          return;
+        }
+      }
+      d.upsert(block);
+      return;
+    }
+    case "agent_thought_chunk": {
+      const body = text(record(u.content).text);
+      if (!body) return;
+      d.upsert({
+        key: "agy:th:" + seqKey,
+        kind: "thinking",
+        text: body,
+      });
+      return;
+    }
+    case "agent_message_chunk": {
+      const body = text(record(u.content).text);
+      if (!body) return;
+      d.upsert({
+        key: "agy:a:" + seqKey,
+        kind: "assistant",
+        text: body,
+      });
+      return;
+    }
+    case "tool_call":
+    case "tool_call_update": {
+      settleStreaming(d);
+      const callId = text(u.toolCallId);
+      const key = callId ? "tool:" + callId : "agy:t:" + seqKey;
+      const isUpdate = kind === "tool_call_update";
+      const existing = d.get(key)?.tool;
+      const extracted = extractToolContent(u);
+      const name =
+        isUpdate && existing && !u.name && !u.title
+          ? existing.name
+          : agyToolName(u);
+      const input = agyToolInput(u);
+      const tool: Tool = {
+        name,
+        status: agyStatus(u.status, isUpdate),
+        ...(input !== undefined ? { input } : {}),
+        ...(extracted.output !== undefined ? { output: extracted.output } : {}),
+        ...(extracted.diff !== undefined ? { diff: extracted.diff } : {}),
+        ...(extracted.media !== undefined ? { media: extracted.media } : {}),
+        nativeType: text(u.kind) || text(u.name) || undefined,
+        raw: u,
+      };
+      d.upsert({ key, kind: "tool", tool });
+      return;
+    }
+    case "plan": {
+      const steps: Step[] = list(u.entries)
+        .map(record)
+        .map((e) => {
+          const s = text(e.status);
+          const status: StepStatus =
+            s === "completed"
+              ? "completed"
+              : s === "in_progress"
+                ? "in_progress"
+                : "pending";
+          return { text: text(e.content || e.text), status };
+        })
+        .filter((s) => s.text);
+      if (!steps.length) return;
+      d.upsert({
+        key: "agy:plan:" + (histIdx || "live"),
+        kind: "plan",
+        steps,
+        local: !ctx.history || undefined,
+      });
+      return;
+    }
+  }
+}

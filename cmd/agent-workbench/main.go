@@ -436,7 +436,7 @@ func uninstall(c config) error {
 func doctor(c config) error {
 	fmt.Printf("agent-workbench %s (%s/%s)\n", version, runtime.GOOS, runtime.GOARCH)
 	fmt.Printf("data dir: %s\n", c.dataDir)
-	for _, name := range []string{"claude", "codex"} {
+	for _, name := range []string{"claude", "codex", "agy"} {
 		// The program and home Settings chose, or else PATH and the
 		// environment.
 		path, home, from, err := workbench.AgentCLI(c.dataDir, name)
@@ -596,7 +596,7 @@ func writeEnv(path string, extra []string, warn io.Writer) error {
 }
 
 // The programs the service looks up on the recorded PATH.
-var serviceAgents = []string{"claude", "codex"}
+var serviceAgents = []string{"claude", "codex", "agy"}
 
 // keepAgentPath keeps the PATH the previous install recorded when it finds
 // more of the agents than this one. An install run from a detached unit or a
@@ -610,12 +610,25 @@ func keepAgentPath(env map[string]string, file string, warn io.Writer) {
 	}
 	if old, err := readEnv(file); err == nil && old["PATH"] != "" && old["PATH"] != env["PATH"] {
 		if still := missingAgents(old["PATH"]); len(still) < len(missing) {
-			fmt.Fprintf(warn, "Warning: %s not found on this PATH; keeping the PATH the previous install recorded.\n", strings.Join(missing, " and "))
+			fmt.Fprintf(warn, "Warning: %s not found on this PATH; keeping the PATH the previous install recorded.\n", joinNames(missing))
 			env["PATH"], missing = old["PATH"], still
 		}
 	}
 	if len(missing) > 0 {
-		fmt.Fprintf(warn, "Warning: %s not found on PATH; its sessions will not start unless a program is chosen in Settings → Agents. Run install again from a shell where it is found.\n", strings.Join(missing, " and "))
+		fmt.Fprintf(warn, "Warning: %s not found on PATH; its sessions will not start unless a program is chosen in Settings → Agents. Run install again from a shell where it is found.\n", joinNames(missing))
+	}
+}
+
+func joinNames(names []string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	case 2:
+		return names[0] + " and " + names[1]
+	default:
+		return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 	}
 }
 

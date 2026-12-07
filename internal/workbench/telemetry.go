@@ -112,11 +112,14 @@ func (m *Manager) setOptions(id string, o Options, pursue bool) error {
 		m.mu.Unlock()
 		return err
 	}
-	live := r.session.Agent == "codex" && r.proc != nil && r.ready
+	liveCodex := r.session.Agent == "codex" && r.proc != nil && r.ready
+	liveAgy := r.session.Agent == "agy" && r.proc != nil && r.ready
 	key, thread := r.session.ID, r.session.NativeID
 	m.mu.Unlock()
-	if live {
+	if liveCodex {
 		go m.codexApplyOptions(key, thread, pursue)
+	} else if liveAgy {
+		go m.agySyncOptions(key, thread)
 	}
 	return nil
 }
@@ -303,6 +306,47 @@ func (m *Manager) readMetadata(agent, cwd string, refresh, usageOnly bool) metad
 		result.Error = e.Error()
 		return result
 	}
+	if agent == "agy" {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if !usageOnly {
+			models, err := probeAgyModels(ctx, run, cwd)
+			if err != nil {
+				e = err
+			} else {
+				result.Models = models
+			}
+			for _, p := range []struct{ id, name string }{
+				{"manual", "Ask"},
+				{"accept-edits", "Accept edits"},
+				{"auto", "Auto"},
+			} {
+				result.Permissions = append(result.Permissions, map[string]any{"id": p.id, "name": p.name})
+			}
+			result.Modes = []any{
+				map[string]any{"mode": "default", "name": "Execute"},
+				map[string]any{"mode": "plan", "name": "Plan"},
+			}
+			result.Defaults = agySettingsDefaults(m.catalog.AgyHome, cwd)
+			if result.Defaults.Model == "" && len(result.Models) > 0 {
+				result.Defaults.Model = str(obj(result.Models[0])["id"])
+			}
+			var cmds []any
+			if m.store.cacheGet(m.agyCommandsKey(cwd), &cmds) {
+				result.Commands = cmds
+			}
+		}
+		var usageErr error
+		result.Usage, usageErr = probeAgyUsage(ctx, run, cwd)
+		if usageErr != nil {
+			result.UsageError = usageErr.Error()
+		}
+		if e != nil {
+			result.Error = e.Error()
+		}
+		m.metadata[key] = result
+		return result
+	}
 	_, call, close, e := probe(run, agent, cwd)
 	if e != nil {
 		result.Error = e.Error()
@@ -407,9 +451,12 @@ func (m *Manager) rpcContext(ctx context.Context, id, method string, params map[
 		capture(key)
 	}
 	var v any = map[string]any{"id": key, "method": method, "params": params}
-	if r.session.Agent == "claude" {
+	switch r.session.Agent {
+	case "claude":
 		params["subtype"] = method
 		v = map[string]any{"type": "control_request", "request_id": key, "request": params}
+	case "agy":
+		v = map[string]any{"jsonrpc": "2.0", "id": key, "method": method, "params": params}
 	}
 	err := r.proc.Input(v)
 	m.mu.Unlock()
@@ -438,6 +485,9 @@ func (m *Manager) applyOptions(id string) error {
 	m.mu.Unlock()
 	if agent == "codex" {
 		return nil
+	}
+	if agent == "agy" {
+		return m.agyApplyOptions(id, "")
 	}
 	if agent == "claude" {
 		if o.Model == "" && previous.Model != "" {
@@ -854,13 +904,21 @@ var usageKeys = [4]string{"input_tokens", "output_tokens", "cache_read_input_tok
 
 // usageLine is whether a record line can carry usage.
 func usageLine(line []byte, agent string) bool {
-	if agent == "codex" {
+	switch agent {
+	case "codex":
 		return bytes.Contains(line, []byte(`"token_count"`)) || bytes.Contains(line, []byte(`"turn_context"`))
+	case "agy":
+		return agyUsageLine(line)
+	default:
+		return bytes.Contains(line, []byte(`"assistant"`))
 	}
-	return bytes.Contains(line, []byte(`"assistant"`))
 }
 
 func (u *usageScan) add(line []byte, agent string) {
+	if agent == "agy" {
+		u.addAgy(line)
+		return
+	}
 	if !usageLine(line, agent) {
 		return
 	}

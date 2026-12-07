@@ -21,6 +21,7 @@ export const ICONS: { name: string; label: string }[] = [
 export const AGENT_NAME: Record<string, string> = {
   claude: "Claude",
   codex: "Codex",
+  agy: "Antigravity",
 };
 
 // The image an assistant's folder holds, loaded again when it changes.
@@ -85,7 +86,8 @@ export function AssistantIcon({
       ) : (
         <Drawing icon={icon ?? DEFAULT_ICON} size={size} />
       )}
-      {showBadge && (agent === "claude" || agent === "codex") && (
+      {showBadge &&
+        (agent === "claude" || agent === "codex" || agent === "agy") && (
         <span className={`assistant-badge ${agent}`} aria-hidden>
           {badge === "mark" && <AgentIcon agent={agent} size={16} decorative />}
         </span>

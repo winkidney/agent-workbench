@@ -41,30 +41,42 @@ type Catalog struct {
 
 type workbenchCommand struct {
 	Command
-	agents string // "", "claude" or "codex"
+	agents string // "", or comma-separated agents e.g. "codex", "claude", "codex,agy"
+}
+
+func (c workbenchCommand) matches(agent string) bool {
+	if c.agents == "" {
+		return true
+	}
+	for _, a := range strings.Split(c.agents, ",") {
+		if a == agent {
+			return true
+		}
+	}
+	return false
 }
 
 var workbenchCommands = []workbenchCommand{
-	{agents: "codex", Command: Command{Name: "side", Aliases: []string{"btw"}, ArgumentHint: "[question]", Description: "Open a side chat without interrupting this task"}},
+	{agents: "codex,agy", Command: Command{Name: "side", Aliases: []string{"btw"}, ArgumentHint: "[question]", Description: "Open a side chat without interrupting this task"}},
 	{agents: "claude", Command: Command{Name: "btw", ArgumentHint: "[question]", Description: "Ask a side question without interrupting this task"}},
 	{Command: Command{Name: "plan", ArgumentHint: "[task]", Description: "Switch to plan mode, and send the task if given"}},
 	{Command: Command{Name: "default", ArgumentHint: "[task]", Description: "Leave plan mode, and send the task if given"}},
 	{Command: Command{Name: "model", ArgumentHint: "<model>", Description: "Set the model for this session"}},
 	{Command: Command{Name: "effort", ArgumentHint: "<level>", Description: "Set the reasoning effort"}},
 	{Command: Command{Name: "permissions", ArgumentHint: "<profile>", Description: "Set what the agent may do"}},
-	{Command: Command{Name: "fast", ArgumentHint: "[on|off]", Description: "Toggle fast mode"}},
+	{agents: "claude,codex", Command: Command{Name: "fast", ArgumentHint: "[on|off]", Description: "Toggle fast mode"}},
 	{agents: "codex", Command: Command{Name: "compact", Description: "Summarize the conversation to free context"}},
 	{agents: "codex", Command: Command{Name: "review", ArgumentHint: "[instructions]", Description: "Review the current changes for issues"}},
 	{agents: "codex", Command: Command{Name: "goal", ArgumentHint: "[<objective>|clear|edit|pause|resume]", Description: "Set, show, pause or clear the goal of a long task"}},
-	{agents: "codex", Command: Command{Name: "rename", ArgumentHint: "<name>", Description: "Rename the current thread"}},
+	{agents: "codex,agy", Command: Command{Name: "rename", ArgumentHint: "<name>", Description: "Rename the current session"}},
 	{Command: Command{Name: "fork", Description: "Fork the current chat into a new session"}},
 	{agents: "codex", Command: Command{Name: "mcp", Description: "List MCP servers and their tools"}},
 	{agents: "codex", Command: Command{Name: "diff", Description: "Show git diff, including untracked files"}},
-	{agents: "codex", Command: Command{Name: "new", Description: "Start a new chat in this project", Action: "new"}},
-	{agents: "codex", Command: Command{Name: "status", Description: "Show session configuration and token usage", Action: "status"}},
+	{agents: "codex,agy", Command: Command{Name: "new", Description: "Start a new chat in this project", Action: "new"}},
+	{agents: "codex,agy", Command: Command{Name: "status", Description: "Show session configuration and token usage", Action: "status"}},
 	{Command: Command{Name: "usage", Description: "Show account usage and limits", Action: "status"}},
 	{agents: "codex", Command: Command{Name: "skills", Description: "Use skills for specific tasks", Action: "skills"}},
-	{agents: "codex", Command: Command{Name: "quit", Aliases: []string{"exit"}, Description: "Put the engine to sleep"}},
+	{agents: "codex,agy", Command: Command{Name: "quit", Aliases: []string{"exit"}, Description: "Put the engine to sleep"}},
 	// Snippets (ADR 0035): the page inserts or edits them; never sent.
 	{Command: Command{Name: "s", ArgumentHint: "<filter>", Description: "Insert a snippet", Action: "snippet"}},
 	{Command: Command{Name: "snippets", Description: "Edit your snippets", Action: "snippets"}},
@@ -77,7 +89,7 @@ var claudeHints = map[string]string{"goal": "[<condition> | clear]"}
 func workbenchFor(agent string) []Command {
 	out := []Command{}
 	for _, c := range workbenchCommands {
-		if c.agents == "" || c.agents == agent {
+		if c.matches(agent) {
 			cmd := c.Command
 			cmd.Kind, cmd.Source = "command", "workbench"
 			out = append(out, cmd)
@@ -99,6 +111,24 @@ func buildCatalog(agent string, meta metadata) Catalog {
 	for _, raw := range meta.Skills {
 		s := obj(raw)
 		cat.Skills = append(cat.Skills, Skill{Name: str(s["name"]), Description: str(s["description"]), Path: str(s["path"])})
+	}
+	if agent == "agy" {
+		for _, raw := range meta.Commands {
+			c := obj(raw)
+			name := strings.TrimPrefix(str(c["name"]), "/")
+			if name == "" || taken[name] {
+				continue
+			}
+			hint := str(obj(c["input"])["hint"])
+			cat.Commands = append(cat.Commands, Command{
+				Name:         name,
+				ArgumentHint: hint,
+				Description:  str(c["description"]),
+				Kind:         "command",
+				Source:       "native",
+			})
+		}
+		return cat
 	}
 	if agent != "claude" {
 		return cat
@@ -281,6 +311,9 @@ func (m *Manager) RunCommand(id, name, args string) (CommandResult, error) {
 		}
 		_, err := m.Rename(id, args)
 		return res, err
+	}
+	if agent != "codex" {
+		return res, fmt.Errorf("/%s is handled by the page", cmd.Name)
 	}
 	// The rest drive the Codex app-server.
 	thread, err := m.readyCodex(id)
@@ -551,7 +584,7 @@ func prepareText(agent, text string, skills []Skill) (string, []Skill, error) {
 		known[s.Name] = s
 	}
 	trimmed := strings.TrimLeft(text, " \t\n")
-	if agent == "claude" {
+	if agent == "claude" || agent == "agy" {
 		if strings.HasPrefix(trimmed, "$") {
 			name, _, _ := strings.Cut(trimmed[1:], " ")
 			if _, ok := known[strings.TrimSpace(name)]; ok {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -37,6 +38,9 @@ type homeView struct {
 	Error        string `json:"error,omitempty"`
 	SignIn       signIn `json:"signIn"`
 	LoginCommand string `json:"loginCommand"`
+	// ReadOnly is true when the CLI manages its own data folder and does not
+	// support overriding it per-process (Antigravity).
+	ReadOnly bool `json:"readOnly,omitempty"`
 }
 
 type agentView struct {
@@ -61,14 +65,29 @@ type conflictError struct{ msg string }
 
 func (e conflictError) Error() string { return e.msg }
 
-var agentNames = map[string]string{"claude": "Claude Code", "codex": "Codex"}
+var agentNames = map[string]string{"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
 
 // versionLooksRight is whether --version output is the agent's CLI.
 func versionLooksRight(agent, version string) bool {
-	if agent == "codex" {
+	switch agent {
+	case "codex":
 		return strings.HasPrefix(version, "codex-cli")
+	case "agy":
+		// agy --version prints bare semver (e.g. "1.5.25"); checkProgram
+		// also verifies --help identifies agy.
+		parts := strings.Split(strings.TrimPrefix(strings.TrimSpace(version), "v"), ".")
+		return len(parts) >= 2 && len(parts[0]) > 0 && parts[0][0] >= '0' && parts[0][0] <= '9'
+	default:
+		return strings.Contains(version, "(Claude Code)")
 	}
-	return strings.Contains(version, "(Claude Code)")
+}
+
+func agyHelpLooksRight(path string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, path, "--help").CombinedOutput()
+	s := string(out)
+	return strings.Contains(s, "Usage of agy:") || (strings.Contains(s, "acp") && strings.Contains(s, "Antigravity"))
 }
 
 // checkProgram validates a chosen program: an executable file that answers
@@ -91,7 +110,7 @@ func checkProgram(agent, path string) (version string, err error) {
 	if failure != "" && version == "" {
 		return "", fmt.Errorf("did not answer --version: %s", failure)
 	}
-	if !versionLooksRight(agent, version) {
+	if !versionLooksRight(agent, version) || (agent == "agy" && !agyHelpLooksRight(path)) {
 		if version == "" {
 			version = "no output"
 		}
@@ -160,11 +179,16 @@ func loginCommand(agent string, s AgentSetup) string {
 	if s.Path != "" {
 		program = shellQuote(s.Path)
 	}
-	command := program + " auth login"
-	if agent == "codex" {
+	var command string
+	switch agent {
+	case "codex":
 		command = program + " login"
+	case "agy":
+		command = program + " acp --login"
+	default:
+		command = program + " auth login"
 	}
-	if s.Home != "" {
+	if s.Home != "" && homeVar[agent] != "" {
 		return homeVar[agent] + "=" + shellQuote(s.Home) + " " + command
 	}
 	return command
@@ -214,7 +238,8 @@ func (m *Manager) signInOf(agent string, s AgentSetup) signIn {
 func askSignIn(agent string, run agentRun) signIn {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if agent == "claude" {
+	switch agent {
+	case "claude":
 		out, _ := run.commandContext(ctx, "auth", "status", "--json").Output()
 		var v struct {
 			LoggedIn         bool   `json:"loggedIn"`
@@ -238,21 +263,85 @@ func askSignIn(agent string, run agentRun) signIn {
 			method, account = "", ""
 		}
 		return signIn{Checked: true, SignedIn: v.LoggedIn, Method: method, Account: account}
-	}
-	out, _ := run.commandContext(ctx, "login", "status").CombinedOutput()
-	for _, line := range strings.Split(stripANSI(string(out)), "\n") {
-		line = strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(line, "Not logged in"):
-			return signIn{Checked: true}
-		case strings.HasPrefix(line, "Logged in"):
-			method := strings.TrimSpace(strings.TrimPrefix(line, "Logged in using"))
-			// An API key is shown masked after " - "; it stays out.
-			method, _, _ = strings.Cut(method, " - ")
-			return signIn{Checked: true, SignedIn: true, Method: strings.TrimPrefix(method, "an ")}
+	case "agy":
+		return askAgySignIn(ctx, run)
+	default:
+		out, _ := run.commandContext(ctx, "login", "status").CombinedOutput()
+		for _, line := range strings.Split(stripANSI(string(out)), "\n") {
+			line = strings.TrimSpace(line)
+			switch {
+			case strings.HasPrefix(line, "Not logged in"):
+				return signIn{Checked: true}
+			case strings.HasPrefix(line, "Logged in"):
+				method := strings.TrimSpace(strings.TrimPrefix(line, "Logged in using"))
+				// An API key is shown masked after " - "; it stays out.
+				method, _, _ = strings.Cut(method, " - ")
+				return signIn{Checked: true, SignedIn: true, Method: strings.TrimPrefix(method, "an ")}
+			}
 		}
+		return signIn{Error: "could not read the sign-in status"}
 	}
-	return signIn{Error: "could not read the sign-in status"}
+}
+
+// askAgySignIn checks Antigravity authentication through a short-lived ACP
+// initialize + session/list probe without creating a session or calling a model.
+func askAgySignIn(ctx context.Context, run agentRun) signIn {
+	cmd := run.command("acp", "--disable-telemetry")
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return signIn{Error: "could not read the sign-in status"}
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return signIn{Error: "could not read the sign-in status"}
+	}
+	group, err := startGroup(cmd)
+	if err != nil {
+		return signIn{Error: "could not read the sign-in status"}
+	}
+	unwatch := group.killOn(ctx)
+	defer func() {
+		in.Close()
+		unwatch()
+		group.Kill(group.PIDs())
+		_ = cmd.Wait()
+		group.Release()
+	}()
+	enc := json.NewEncoder(in)
+	scan := newLineReader(out)
+	call := func(id, method string, params any) (map[string]any, error) {
+		if err := enc.Encode(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params}); err != nil {
+			return nil, err
+		}
+		for scan.Scan() {
+			var v map[string]any
+			if json.Unmarshal(scan.Bytes(), &v) == nil && str(v["id"]) == id {
+				return v, nil
+			}
+		}
+		return nil, errors.New("acp exited")
+	}
+	initRes, err := call("init", "initialize", map[string]any{
+		"protocolVersion":    1,
+		"clientCapabilities": map[string]any{},
+		"clientInfo":         map[string]any{"name": "workbench_auth", "version": Version},
+	})
+	if err != nil || initRes["error"] != nil {
+		return signIn{Error: "could not read the sign-in status"}
+	}
+	listRes, err := call("list", "session/list", map[string]any{})
+	if err != nil {
+		return signIn{Error: "could not read the sign-in status"}
+	}
+	if errObj := obj(listRes["error"]); len(errObj) > 0 {
+		code, _ := errObj["code"].(float64)
+		msg := strings.ToLower(str(errObj["message"]))
+		if code == -32000 || strings.Contains(msg, "auth") {
+			return signIn{Checked: true, SignedIn: false}
+		}
+		return signIn{Error: clip(str(errObj["message"]), 120)}
+	}
+	return signIn{Checked: true, SignedIn: true, Method: "Google Account"}
 }
 
 // view describes one agent as a setup would run it.
@@ -275,9 +364,13 @@ func (m *Manager) view(agent string, s AgentSetup, withSignIn bool) agentView {
 	}
 	h := &v.Home
 	h.Value, h.Env, h.Default = s.Home, envHome(agent), defaultHome(agent)
+	h.ReadOnly = homeVar[agent] == ""
+	if h.ReadOnly {
+		h.Value = ""
+	}
 	switch {
-	case s.Home != "":
-		h.Source, h.Path = "setting", s.Home
+	case h.Value != "":
+		h.Source, h.Path = "setting", h.Value
 	case h.Env != "":
 		h.Source, h.Path = "environment", h.Env
 	default:
@@ -285,11 +378,11 @@ func (m *Manager) view(agent string, s AgentSetup, withSignIn bool) agentView {
 	}
 	if info, err := os.Stat(h.Path); err == nil && info.IsDir() {
 		h.Exists = true
-	} else if s.Home != "" {
-		h.Error = checkHome(s.Home).Error()
+	} else if h.Value != "" {
+		h.Error = checkHome(h.Value).Error()
 	}
 	h.LoginCommand = loginCommand(agent, s)
-	if withSignIn && h.Exists && p.Error == "" {
+	if withSignIn && (h.Exists || agent == "agy") && p.Error == "" {
 		h.SignIn = m.signInOf(agent, s)
 	}
 	return v
@@ -318,7 +411,7 @@ func (m *Manager) AgentsView() map[string]agentView {
 	out := map[string]agentView{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
-	for _, agent := range []string{"claude", "codex"} {
+	for _, agent := range allAgents {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -361,7 +454,7 @@ func cleanSetup(s AgentSetup) (AgentSetup, error) {
 // program until they sleep.
 func (m *Manager) SetAgents(next AgentsSetup) error {
 	cur := m.Agents()
-	for _, agent := range []string{"claude", "codex"} {
+	for _, agent := range allAgents {
 		s, err := cleanSetup(next.of(agent))
 		if err != nil {
 			return fmt.Errorf("%s %w", agentNames[agent], err)
@@ -372,6 +465,9 @@ func (m *Manager) SetAgents(next AgentsSetup) error {
 				return fmt.Errorf("%s program: %w", agentNames[agent], err)
 			}
 		}
+		if s.Home != "" && homeVar[agent] == "" {
+			return fmt.Errorf("%s home: custom home folder is not supported", agentNames[agent])
+		}
 		if s.Home != "" && s.Home != cur.of(agent).Home {
 			if err := checkHome(s.Home); err != nil {
 				return fmt.Errorf("%s home: %w", agentNames[agent], err)
@@ -379,7 +475,7 @@ func (m *Manager) SetAgents(next AgentsSetup) error {
 		}
 	}
 	changedHome := map[string]bool{}
-	for _, agent := range []string{"claude", "codex"} {
+	for _, agent := range allAgents {
 		if next.of(agent).Home == cur.of(agent).Home {
 			continue
 		}
@@ -391,7 +487,7 @@ func (m *Manager) SetAgents(next AgentsSetup) error {
 	for agent := range changedHome {
 		m.sleepEngines(agent)
 	}
-	for _, agent := range []string{"claude", "codex"} {
+	for _, agent := range allAgents {
 		if next.of(agent) != cur.of(agent) {
 			m.cancelLogin(agent)
 		}

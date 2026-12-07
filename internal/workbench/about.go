@@ -109,9 +109,9 @@ func (m *Manager) aboutAgent(name string) aboutAgent {
 
 // about is the settings page's About tab.
 func (s *Server) about() map[string]any {
-	agents := make([]aboutAgent, 2)
+	agents := make([]aboutAgent, len(allAgents))
 	var wg sync.WaitGroup
-	for i, name := range []string{"claude", "codex"} {
+	for i, name := range allAgents {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

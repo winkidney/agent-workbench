@@ -19,11 +19,14 @@ var attentionRank = map[string]int{"": 0, "plan": 1, "question": 2, "approval": 
 
 // pendingKind is what a pending native request asks of the user.
 func pendingKind(agent string, request map[string]any) string {
-	if agent == "codex" {
+	switch agent {
+	case "codex":
 		method := str(request["method"])
 		if strings.Contains(method, "requestUserInput") || strings.Contains(method, "elicitation") {
 			return "question"
 		}
+		return "approval"
+	case "agy":
 		return "approval"
 	}
 	req := obj(request["request"])

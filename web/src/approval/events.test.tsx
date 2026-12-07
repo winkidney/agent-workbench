@@ -459,3 +459,39 @@ describe("an approved Claude plan", () => {
     expect(back.options).toHaveLength(back.modes.length + 1);
   });
 });
+
+describe("Antigravity ACP permission requests", () => {
+  it("parses session/request_permission for shell execution", () => {
+    const parsed = parseRequest(
+      "agy",
+      {
+        jsonrpc: "2.0",
+        id: 7,
+        method: "session/request_permission",
+        params: {
+          sessionId: "conv-1",
+          toolCall: {
+            toolCallId: "tc-9",
+            kind: "execute",
+            title: "rm -rf build",
+            rawInput: { CommandLine: "rm -rf build" },
+          },
+          options: [
+            { optionId: "allow_once", kind: "allow_once", name: "Allow" },
+            { optionId: "allow_always", kind: "allow_always", name: "Always" },
+            { optionId: "reject_once", kind: "reject_once", name: "Reject" },
+          ],
+        },
+      },
+      () => undefined,
+    );
+    expect(parsed).toMatchObject({
+      kind: "tool",
+      always: true,
+      tool: {
+        name: "Shell",
+        input: { CommandLine: "rm -rf build", command: "rm -rf build" },
+      },
+    });
+  });
+});

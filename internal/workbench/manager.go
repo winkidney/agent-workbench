@@ -52,6 +52,9 @@ type runtime struct {
 	previews              map[string]*Preview
 	buf                   delta
 	bufTimer              *time.Timer
+	agyDeltaSeg           int
+	agyDeltaChan          string
+	closedForks           map[string]bool
 	queue                 []queued
 	queuePaused           bool
 	interrupted           bool
@@ -145,6 +148,8 @@ type Manager struct {
 	// codexThreads sends one thread request for each thread through a
 	// single app-server, returning the failures; replaced in tests.
 	codexThreads func(method string, threads []string) map[string]error
+	// agyClean deletes Antigravity conversations on disk; replaced in tests.
+	agyClean func(ids []string) error
 
 	// Incremental readers of native records other clients are writing.
 	usageMu sync.Mutex
@@ -179,8 +184,10 @@ type Manager struct {
 func NewManager(store *Store, launch Launch, idle time.Duration) (*Manager, error) {
 	m := &Manager{store: store, launch: launch, idle: idle, sessions: map[string]*runtime{}, changes: newNotifier(), activity: NewActivityIndex(store), uploads: &Uploads{dir: filepath.Join(store.dir, "uploads")}, rt: newRoutines(), ln: newLanes(), awake: newKeepAwake(holdAwake)}
 	m.renameCodex, m.codexThread, m.codexThreads = m.codexRename, m.codexThreadRequest, m.codexThreadRequests
+	m.agyClean = m.agyCleanConversations
 	m.catalog = NewNativeCatalog()
 	m.catalog.startCodex = m.startCodexClient
+	m.catalog.startAgy = m.startAgyClient
 	m.loadAgents()
 	return m, nil
 }
@@ -221,8 +228,8 @@ func (m *Manager) Create(agent, cwd, title string) (Session, error) {
 // native name; otherwise the display title comes from the first message and
 // the CLI keeps its own automatic title.
 func (m *Manager) CreateSession(agent, cwd, title, first string) (Session, error) {
-	if agent != "codex" && agent != "claude" {
-		return Session{}, errors.New("agent must be codex or claude")
+	if !validAgent(agent) {
+		return Session{}, errors.New("agent must be codex, claude or agy")
 	}
 	abs, err := filepath.Abs(expandHome(cwd))
 	if err != nil {
@@ -356,10 +363,14 @@ func (m *Manager) Start(id string) error {
 	}
 	r.proc = proc
 	m.status(r, "starting")
-	if r.session.Agent == "codex" {
+	switch r.session.Agent {
+	case "codex":
 		return proc.Input(map[string]any{"id": "init", "method": "initialize", "params": map[string]any{"clientInfo": map[string]any{"name": "agent_workbench", "title": "Agent Workbench", "version": "0.1.0"}, "capabilities": map[string]any{"experimentalApi": true}}})
+	case "agy":
+		return proc.Input(agyInitializeRequest())
+	default:
+		return proc.Input(map[string]any{"type": "control_request", "request_id": "init", "request": map[string]any{"subtype": "initialize"}})
 	}
-	return proc.Input(map[string]any{"type": "control_request", "request_id": "init", "request": map[string]any{"subtype": "initialize"}})
 }
 func (m *Manager) Send(id, text string) error { return m.SendWith(id, text, nil) }
 
@@ -502,7 +513,8 @@ func (m *Manager) send(id, text string, images []string, routine string) error {
 			}
 			m.emit(r.session.ID, "user", userShown(text, pics, nil))
 			var v any
-			if r.session.Agent == "codex" {
+			switch r.session.Agent {
+			case "codex":
 				params := map[string]any{"threadId": r.session.NativeID, "input": codexInput(attach, text, pics)}
 				chosen := m.options(r.session.ID)
 				if chosen.Mode != "" && chosen.Model == "" {
@@ -512,7 +524,17 @@ func (m *Manager) send(id, text string, images []string, routine string) error {
 				request := map[string]any{"id": "turn:" + token(), "method": "turn/start", "params": params}
 				r.turnRequest = request
 				v = request
-			} else {
+			case "agy":
+				v = map[string]any{
+					"jsonrpc": "2.0",
+					"id":      "turn:" + token(),
+					"method":  "session/prompt",
+					"params": map[string]any{
+						"sessionId": r.session.NativeID,
+						"prompt":    agyPromptBlocks(text, pics),
+					},
+				}
+			default:
 				v = map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": claudeContent(text, pics)}, "parent_tool_use_id": nil, "session_id": r.session.NativeID}
 			}
 			err = r.proc.Input(v)
@@ -588,6 +610,7 @@ func (m *Manager) beginTurn(r *runtime) {
 	r.turnOut, r.phase = 0, "requesting"
 	r.detail, r.detailKind = "", ""
 	r.suggestion = ""
+	r.reply = ""
 	r.turn = true
 	r.interrupted = false
 	m.status(r, "running")
@@ -663,13 +686,16 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 	if m.sideReceive(r, v) {
 		return
 	}
+	if r.session.Agent == "agy" && agyRejectClosedFork(r, v) {
+		return
+	}
 	// A Codex subagent's thread speaks on this connection too: its records
 	// are not this session's turn (subagents.go).
 	if child := codexChildOf(r, v); child != "" {
 		m.childRecord(r, child, v)
 		return
 	}
-	if strings.HasPrefix(str(v["id"]), "turn:") && v["error"] == nil {
+	if r.session.Agent == "codex" && strings.HasPrefix(str(v["id"]), "turn:") && v["error"] == nil {
 		chosen := m.options(r.session.ID)
 		r.applied = chosen
 		// Codex keeps turn overrides for later turns, so a cleared override
@@ -680,8 +706,9 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 	r.last = time.Now()
 	switch d, class := classifyLive(v); class {
 	case liveDelta:
-		m.bufferDelta(r, d)
+		m.bufferDelta(r, agyDeltaItem(r, d))
 	case liveKeep:
+		r.agyDeltaChan = ""
 		m.flushDelta(r)
 		shown := v
 		// The same records as history shows (claude_records.go, ADR 0025).
@@ -839,6 +866,8 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 			turnStatus := str(obj(params["turn"])["status"])
 			m.turnEnded(r, turnStatus == "failed" || turnStatus == "interrupted")
 		}
+	} else if r.session.Agent == "agy" {
+		m.agyReceive(r, v)
 	} else {
 		if str(v["type"]) == "control_response" && str(obj(v["response"])["request_id"]) == "init" {
 			if str(obj(v["response"])["subtype"]) == "error" {
@@ -1100,6 +1129,21 @@ func (m *Manager) ReplyWithNotes(id, key, decision, message string, answers, ann
 				r.interrupted = true
 			}()
 		}
+	} else if r.session.Agent == "agy" {
+		if str(request["method"]) != "session/request_permission" {
+			return errors.New("unsupported agent request; interrupt the turn instead")
+		}
+		var err error
+		reply, err = agyPermissionReply(request, decision)
+		if err != nil {
+			return err
+		}
+		if decision == "cancel" && r.session.NativeID != "" {
+			defer func() {
+				_ = r.proc.Input(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": r.session.NativeID}})
+				r.interrupted = true
+			}()
+		}
 	} else if req := obj(request["request"]); str(req["subtype"]) == "elicitation" {
 		// An MCP server asks the user for input.
 		reply = map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": key, "response": elicitationResult(decision, answers)}}
@@ -1152,7 +1196,17 @@ func (m *Manager) ReplyWithNotes(id, key, decision, message string, answers, ann
 		m.leavePlan(r, mode)
 	}
 	m.emit(r.session.ID, "approval_resolved", map[string]any{"id": key})
-	m.status(r, "running")
+	nextStatus := "running"
+	if r.session.Agent == "agy" {
+		if len(r.pending) > 0 {
+			nextStatus = "waiting"
+		} else if !r.turn {
+			// Post-turn background task/subagent wakeup: no session/prompt response
+			// is in flight, so do not strand the session in "running".
+			nextStatus = "idle"
+		}
+	}
+	m.status(r, nextStatus)
 	return nil
 }
 
@@ -1238,12 +1292,18 @@ func (m *Manager) Interrupt(id string) error {
 		return errors.New("session is not running")
 	}
 	var v any
-	if r.session.Agent == "codex" {
+	switch r.session.Agent {
+	case "codex":
 		if r.turnID == "" {
 			return errors.New("no active turn")
 		}
 		v = map[string]any{"id": token(), "method": "turn/interrupt", "params": map[string]any{"threadId": r.session.NativeID, "turnId": r.turnID}}
-	} else {
+	case "agy":
+		if r.session.NativeID == "" {
+			return errors.New("no active session")
+		}
+		v = map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": r.session.NativeID}}
+	default:
 		request := map[string]any{"subtype": "interrupt"}
 		// A stop also drops steered messages still waiting at the CLI; they
 		// come back to the workbench queue (claudeLifecycle).
@@ -1555,8 +1615,11 @@ func agentCommand(s Session) (string, []string, error) {
 		}
 		binary = path
 	}
-	if s.Agent == "codex" {
+	switch s.Agent {
+	case "codex":
 		return binary, []string{"app-server"}, nil
+	case "agy":
+		return binary, []string{"acp", "--disable-telemetry"}, nil
 	}
 	args := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio"}
 	// Hook events: which hook runs, and when one fails. Prompt suggestions:

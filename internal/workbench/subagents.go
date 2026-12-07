@@ -515,6 +515,9 @@ func codexSubagentTail(request codexRequest, s Session, child string, budget *in
 // request with agent_id, or a Codex request from another thread. Nil for
 // the session's own.
 func (m *Manager) subagentOf(r *runtime, v any) map[string]any {
+	if r.session.Agent == "agy" {
+		return nil
+	}
 	if r.session.Agent == "codex" {
 		t := str(obj(obj(v)["params"])["threadId"])
 		if t == "" || r.session.NativeID == "" || t == r.session.NativeID {
@@ -568,7 +571,7 @@ func (m *Manager) subagentOf(r *runtime, v any) map[string]any {
 // client.
 func ownSubagents(r *runtime) map[string]bool {
 	out := map[string]bool{}
-	if r.proc == nil || r.session.NativeID == "" {
+	if r.proc == nil || r.session.NativeID == "" || r.session.Agent == "agy" {
 		return out
 	}
 	if r.session.Agent == "codex" {

@@ -59,6 +59,7 @@ var toolMarkers = [][]byte{
 	[]byte(`"type":"exec_command_begin"`),
 	[]byte(`"type":"patch_apply_begin"`),
 	[]byte(`"type":"tool_use"`),
+	[]byte(`"tool_calls":[`),
 }
 
 func toolRecord(line []byte) bool {

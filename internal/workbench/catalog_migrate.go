@@ -181,7 +181,7 @@ func settingsApart(mine, theirs []byte) (AssistantSettings, []string, bool) {
 	if u.Icon != c.Icon {
 		s.Icon, moved = u.Icon, append(moved, "icon")
 	}
-	for _, agent := range []string{"claude", "codex"} {
+	for _, agent := range allAgents {
 		if u.Options[agent] != c.Options[agent] {
 			if s.Options == nil {
 				s.Options = map[string]AgentOptions{}

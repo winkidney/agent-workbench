@@ -1,0 +1,1059 @@
+package workbench
+
+import (
+	"database/sql"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type fakeAgyProc struct {
+	mu      sync.Mutex
+	inputs  []map[string]any
+	onInput func(map[string]any)
+	stopped bool
+}
+
+func (p *fakeAgyProc) Input(v any) error {
+	b, _ := json.Marshal(v)
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	p.mu.Lock()
+	p.inputs = append(p.inputs, m)
+	fn := p.onInput
+	p.mu.Unlock()
+	if fn != nil {
+		go fn(m)
+	}
+	return nil
+}
+
+func (p *fakeAgyProc) Stop() error {
+	p.mu.Lock()
+	p.stopped = true
+	p.mu.Unlock()
+	return nil
+}
+
+func TestAgyEngineLifecycleApprovalAndQueue(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	var proc *fakeAgyProc
+	var onMsg func(map[string]any)
+	m, err := NewManager(store, func(s Session, msg func(map[string]any), exit func(error)) (Process, error) {
+		onMsg = msg
+		proc = &fakeAgyProc{
+			onInput: func(in map[string]any) {
+				method := str(in["method"])
+				id := in["id"]
+				switch method {
+				case "initialize":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": 1}})
+				case "session/new":
+					msg(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      id,
+						"result": map[string]any{
+							"sessionId": "conv-123",
+							"modes":     map[string]any{"currentModeId": "default"},
+							"configOptions": []any{
+								map[string]any{"id": "model", "category": "model", "currentValue": "gemini-4-neon"},
+								map[string]any{"id": "thought_level", "category": "thought_level", "currentValue": "high"},
+								map[string]any{"id": "mode", "category": "mode", "currentValue": "default"},
+							},
+						},
+					})
+				case "session/set_mode", "session/set_config_option":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+				case "session/prompt":
+					// Stream thought, tool call, permission request, wait for approval, then finish.
+					msg(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": "conv-123",
+							"update": map[string]any{
+								"sessionUpdate": "agent_thought_chunk",
+								"content":       map[string]any{"type": "text", "text": "Checking files"},
+							},
+						},
+					})
+					msg(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": "conv-123",
+							"update": map[string]any{
+								"sessionUpdate": "tool_call",
+								"toolCallId":    "tc-1",
+								"name":          "run_command",
+								"kind":          "execute",
+								"status":        "in_progress",
+								"args":          map[string]any{"CommandLine": "ls"},
+							},
+						},
+					})
+					msg(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      "perm-1",
+						"method":  "session/request_permission",
+						"params": map[string]any{
+							"sessionId": "conv-123",
+							"toolCall":  map[string]any{"toolCallId": "tc-1", "title": "ls", "kind": "execute"},
+							"options": []any{
+								map[string]any{"optionId": "allow_once", "kind": "allow_once", "name": "Allow once"},
+								map[string]any{"optionId": "allow_always", "kind": "allow_always", "name": "Always allow"},
+								map[string]any{"optionId": "reject_once", "kind": "reject_once", "name": "Reject"},
+							},
+						},
+					})
+				}
+			},
+		}
+		return proc, nil
+	}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := m.CreateSession("agy", dir, "", "hello agy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Send(s.ID, "hello agy"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait for native ID migration & permission request.
+	deadline := time.Now().Add(3 * time.Second)
+	var liveID string
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		r := m.find(s.ID)
+		if r != nil && r.session.NativeID == "conv-123" && len(r.pending) == 1 {
+			liveID = r.session.ID
+			m.mu.Unlock()
+			break
+		}
+		m.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if liveID != "agy:conv-123" {
+		t.Fatalf("expected migrated session agy:conv-123 with pending approval, got %q", liveID)
+	}
+
+	// Mid-turn steer for agy should queue instead of failing.
+	steerRes, err := m.Steer(liveID, "follow up")
+	if err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	if !steerRes.Queued {
+		t.Fatalf("expected agy steer to queue, got %+v", steerRes)
+	}
+
+	// Approve permission request.
+	if err := m.ReplyDecision(liveID, "perm-1", "allowAlways", "", nil, ""); err != nil {
+		t.Fatalf("ReplyDecision: %v", err)
+	}
+	proc.mu.Lock()
+	var permReply map[string]any
+	var turnID string
+	for _, in := range proc.inputs {
+		if str(in["id"]) == "perm-1" {
+			permReply = in
+		}
+		if str(in["method"]) == "session/prompt" {
+			turnID = str(in["id"])
+		}
+	}
+	proc.mu.Unlock()
+	if got := str(obj(obj(permReply["result"])["outcome"])["optionId"]); got != "allow_always" {
+		t.Fatalf("expected allow_always optionId, got %+v", permReply)
+	}
+
+	// Finish turn via prompt response and verify idle transition + reply capture.
+	onMsg(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/update",
+		"params": map[string]any{
+			"sessionId": "conv-123",
+			"update": map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "All done."},
+			},
+		},
+	})
+	onMsg(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      turnID,
+		"result":  map[string]any{"stopReason": "end_turn"},
+	})
+
+	// Interrupt should send session/cancel notification.
+	if err := m.Interrupt(liveID); err != nil {
+		t.Fatalf("Interrupt: %v", err)
+	}
+	proc.mu.Lock()
+	sawCancel := false
+	for _, in := range proc.inputs {
+		if str(in["method"]) == "session/cancel" && str(obj(in["params"])["sessionId"]) == "conv-123" {
+			sawCancel = true
+		}
+	}
+	proc.mu.Unlock()
+	if !sawCancel {
+		t.Fatalf("expected session/cancel notification to be sent")
+	}
+}
+
+func TestAgySideChatForkAndCleanup(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	var cleaned []string
+	var cleanMu sync.Mutex
+	m, err := NewManager(store, func(s Session, msg func(map[string]any), exit func(error)) (Process, error) {
+		return &fakeAgyProc{
+			onInput: func(in map[string]any) {
+				id := in["id"]
+				switch str(in["method"]) {
+				case "initialize":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": 1}})
+				case "session/resume":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessionId": s.NativeID}})
+				case "session/fork":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessionId": "fork-999"}})
+				case "session/prompt":
+					msg(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": "fork-999",
+							"update": map[string]any{
+								"sessionUpdate": "agent_message_chunk",
+								"content":       map[string]any{"type": "text", "text": "Side answer"},
+							},
+						},
+					})
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+				case "session/close":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+				}
+			},
+		}, nil
+	}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.agyClean = func(ids []string) error {
+		cleanMu.Lock()
+		cleaned = append(cleaned, ids...)
+		cleanMu.Unlock()
+		return nil
+	}
+
+	parent := Session{ID: "agy:main-1", Agent: "agy", NativeID: "main-1", Cwd: dir, Status: "sleeping"}
+	m.sessions[parent.ID] = &runtime{session: parent, pending: map[string]any{}, previews: map[string]*Preview{}, last: time.Now()}
+
+	sc, err := m.OpenSide(parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SendSide(sc.ID, "quick question", "req-1"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _ := m.Side(sc.ID)
+		if cur.Status == "idle" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if err := m.CloseSide(sc.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _ := m.Side(sc.ID)
+		if cur.Status == "closed" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	cleanMu.Lock()
+	got := append([]string{}, cleaned...)
+	cleanMu.Unlock()
+	if len(got) != 1 || got[0] != "fork-999" {
+		t.Fatalf("expected agyClean([fork-999]), got %v", got)
+	}
+	m.mu.Lock()
+	recorded := m.find(parent.ID).closedForks["fork-999"]
+	m.mu.Unlock()
+	if !recorded {
+		t.Fatal("expected fork-999 to be recorded in parent runtime.closedForks")
+	}
+}
+
+func TestAgyNativeCatalogTranscriptAndDelete(t *testing.T) {
+	home := t.TempDir()
+	proj := t.TempDir()
+
+	dbPath := filepath.Join(home, "conversation_summaries.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE conversation_summaries (
+		conversation_id text PRIMARY KEY,
+		title text NOT NULL DEFAULT "",
+		preview text NOT NULL DEFAULT "",
+		step_count integer NOT NULL DEFAULT 0,
+		last_modified_time datetime NOT NULL,
+		workspace_uris text NOT NULL,
+		status text NOT NULL DEFAULT "",
+		agent_name text NOT NULL DEFAULT "",
+		parent_conversation_id text NOT NULL DEFAULT ""
+	)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsJSON, _ := json.Marshal([]string{"file://" + filepath.ToSlash(proj)})
+	_, err = db.Exec(`INSERT INTO conversation_summaries VALUES
+		('c-parent','Parent Chat','','4','2026-12-07 10:05:35+00:00',?,'','',''),
+		('c-child','','','2','2026-12-07 10:06:00+00:00',?,'','research','c-parent')`,
+		string(wsJSON), string(wsJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	// Write transcript.jsonl for fallback history, usage scan and external status.
+	logDir := filepath.Join(home, "brain", "c-parent", ".system_generated", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T10:00:00Z","content":"<USER_REQUEST>\nFix bug\n</USER_REQUEST>\n<ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA>"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-07T10:00:01Z","model":"gemini-4-neon-high","input_tokens":1000,"cache_read_tokens":500,"output_tokens":120,"thinking":"Inspecting","content":"Working on it","tool_calls":[{"name":"run_command","args":{"CommandLine":"go test"}}]}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-07T10:00:02Z","content":"PASS"}`,
+		`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-07T10:00:03Z","model":"gemini-4-neon-high","input_tokens":1200,"cache_read_tokens":600,"output_tokens":80,"content":"Fixed."}`,
+	}
+	transcript := filepath.Join(logDir, "transcript.jsonl")
+	if err := os.WriteFile(transcript, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cat := NewNativeCatalog()
+	cat.SetHomes(filepath.Join(home, "no-claude"), filepath.Join(home, "no-codex"), home)
+	list, err := cat.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("expected 2 agy sessions (parent + subagent), got %d: %+v", len(list), list)
+	}
+	var parent, child Session
+	for _, s := range list {
+		if s.NativeID == "c-parent" {
+			parent = s
+		}
+		if s.NativeID == "c-child" {
+			child = s
+		}
+	}
+	if parent.Title != "Parent Chat" || child.ParentID != "agy:c-parent" || child.Source != "subagent" || !child.ReadOnly {
+		t.Fatalf("unexpected sessions: parent=%+v child=%+v", parent, child)
+	}
+
+	// Fallback transcript history.
+	events, err := readAgyTranscriptHistory(transcript, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) < 5 {
+		t.Fatalf("expected >=5 converted events, got %d", len(events))
+	}
+	if !strings.Contains(string(events[0].Data), `"Fix bug"`) || strings.Contains(string(events[0].Data), "ADDITIONAL_METADATA") {
+		t.Fatalf("expected stripped USER_REQUEST, got %s", events[0].Data)
+	}
+
+	// Usage scan.
+	u := &usageScan{}
+	f, err := os.Open(transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := u.scan(f, "agy"); err != nil {
+		t.Fatal(err)
+	}
+	if u.t.Effective.Model != "gemini-4-neon" || u.t.Effective.Effort != "high" {
+		t.Fatalf("expected gemini-4-neon/high, got %+v", u.t.Effective)
+	}
+	if u.t.Total["output_tokens"] != float64(200) || u.t.Context["used"] != float64(1800) {
+		t.Fatalf("unexpected agy usage totals=%+v ctx=%+v", u.t.Total, u.t.Context)
+	}
+
+	// External activity state should settle to not running after final PLANNER_RESPONSE without tool calls.
+	var st activityState
+	for _, l := range lines {
+		st.apply("agy", []byte(l))
+	}
+	if st.running || !st.decided {
+		t.Fatalf("expected settled idle external state, got %+v", st)
+	}
+
+	// Native delete delegates to agyClean and forgets session.
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	m, err := NewManager(store, nil, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.catalog = cat
+	var deleted []string
+	m.agyClean = func(ids []string) error {
+		deleted = append(deleted, ids...)
+		return nil
+	}
+	if err := m.Archive("agy:c-parent"); err == nil {
+		t.Fatal("expected Archive to fail for agy")
+	}
+	if err := m.Delete("agy:c-parent"); err != nil {
+		t.Fatalf("Delete agy: %v", err)
+	}
+	if len(deleted) != 1 || deleted[0] != "c-parent" {
+		t.Fatalf("expected deleted=[c-parent], got %v", deleted)
+	}
+}
+
+func TestParseAgyModelsAndLogin(t *testing.T) {
+	raw := "\r⠋ Fetching available models...\rgemini-4-neon-high             Gemini 4 Neon (High)\n" +
+		"gemini-4-neon-low              Gemini 4 Neon (Low)\n" +
+		"gemini-4-neon-xhigh            Gemini 4 Neon (XHigh)\n" +
+		"claude-opus-5-5-medium         Claude Opus 5.5 (Medium)\n" +
+		"claude-opus-5-5-high           Claude Opus 5.5 (High)\n"
+	models := parseAgyModels(raw)
+	if len(models) != 2 {
+		t.Fatalf("expected 2 grouped models, got %d: %+v", len(models), models)
+	}
+	first := obj(models[0])
+	if str(first["id"]) != "gemini-4-neon" || str(first["displayName"]) != "Gemini 4 Neon" {
+		t.Fatalf("unexpected first model: %+v", first)
+	}
+	efforts, _ := first["supportedEffortLevels"].([]string)
+	if strings.Join(efforts, ",") != "low,high,xhigh" {
+		t.Fatalf("expected ordered efforts low,high,xhigh, got %v", efforts)
+	}
+
+	if !versionLooksRight("agy", "1.5.25") || versionLooksRight("agy", "not-a-version") {
+		t.Fatal("unexpected versionLooksRight for agy")
+	}
+
+	args, err := loginArgs("agy", "")
+	if err != nil || strings.Join(args, " ") != "acp --login --disable-telemetry" {
+		t.Fatalf("unexpected agy loginArgs: %v %v", args, err)
+	}
+	flow := &loginFlow{state: loginState{State: "starting"}}
+	flow.read("agy", "Open this link in a browser to log in with Google:\n\n  https://accounts.google.com/o/oauth2/auth?client_id=123\n\nThen paste the authorization code, or the full URL of the page you land on, and press Enter:\n")
+	if flow.state.State != "waiting" || !flow.state.NeedsCode || !strings.Contains(flow.state.URL, "accounts.google.com") {
+		t.Fatalf("unexpected agy loginFlow state: %+v", flow.state)
+	}
+}
+
+func TestAgyBackgroundArgsAndRun(t *testing.T) {
+	posixOnly(t)
+	args, err := agyBackgroundArgs("--check status", "/root/assistants", Options{Model: "gemini-4-neon", Effort: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"--print=--check status", "--output-format", "json", "--mode", "accept-edits", "--sandbox", "--add-dir", "/root/assistants", "--model", "gemini-4-neon", "--effort", "high"}
+	if len(args) != len(want) {
+		t.Fatalf("args len=%d want=%d: %v", len(args), len(want), args)
+	}
+	for i := range want {
+		if args[i] != want[i] {
+			t.Fatalf("arg[%d]=%q want %q (all=%v)", i, args[i], want[i], args)
+		}
+	}
+	if _, err := agyBackgroundArgs(strings.Repeat("a", agyMaxPromptArg+1), "/root", Options{}); err == nil {
+		t.Fatal("expected error for oversized agy background prompt")
+	}
+
+	m, _ := fixture(t)
+	dir := t.TempDir()
+	argsFile := filepath.Join(dir, "argv.txt")
+	fakeAgy := script(t, filepath.Join(dir, "agy"), `
+for a in "$@"; do printf '%s\n' "$a" >> `+argsFile+`; done
+printf '{"conversation_id":"bg-conv-1","response":"Updated notes\\nSummary: updated notes"}\n'
+`)
+	m.agents.Agy = AgentSetup{Path: fakeAgy}
+	_ = m.store.setting("assistants", assistantsSetting{Root: dir})
+	var cleaned []string
+	m.agyClean = func(ids []string) error {
+		cleaned = append(cleaned, ids...)
+		return nil
+	}
+	a := Assistant{Dir: "main", Agent: "agy", Path: dir}
+	out, err := m.backgroundAgent(a, "Summarize today")
+	if err != nil {
+		t.Fatalf("backgroundAgent: %v", err)
+	}
+	if !strings.Contains(out.Text, "Summary: updated notes") {
+		t.Fatalf("unexpected background output: %q", out.Text)
+	}
+	if len(cleaned) != 1 || cleaned[0] != "bg-conv-1" {
+		t.Fatalf("expected agyClean([bg-conv-1]), got %v", cleaned)
+	}
+	rawArgs, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotLines := strings.Split(strings.TrimSpace(string(rawArgs)), "\n")
+	if len(gotLines) < 8 || gotLines[0] != "--print=Summarize today" || gotLines[1] != "--output-format" || gotLines[2] != "json" {
+		t.Fatalf("unexpected argv passed to agy: %q", gotLines)
+	}
+}
+
+func TestAgyTurnTokenUsageAccumulatesAndPersists(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	turnNum := 0
+	m, err := NewManager(store, func(s Session, msg func(map[string]any), exit func(error)) (Process, error) {
+		return &fakeAgyProc{
+			onInput: func(in map[string]any) {
+				method := str(in["method"])
+				id := in["id"]
+				switch method {
+				case "initialize":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": 1}})
+				case "session/new":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessionId": "conv-usage"}})
+				case "session/prompt":
+					turnNum++
+					switch turnNum {
+					case 1:
+						msg(map[string]any{
+							"jsonrpc": "2.0",
+							"id":      id,
+							"result": map[string]any{
+								"stopReason": "end_turn",
+								"usage": map[string]any{
+									"inputTokens":       float64(1000),
+									"outputTokens":      float64(250),
+									"cachedReadTokens":  float64(400),
+									"cachedWriteTokens": float64(50),
+									"thoughtTokens":     float64(80),
+									"totalTokens":       float64(1780),
+								},
+							},
+						})
+					case 2:
+						msg(map[string]any{
+							"jsonrpc": "2.0",
+							"id":      id,
+							"result": map[string]any{
+								"stopReason": "end_turn",
+								"usage": map[string]any{
+									"inputTokens":      float64(600),
+									"outputTokens":     float64(150),
+									"cachedReadTokens": float64(900),
+									"totalTokens":      float64(1650),
+								},
+							},
+						})
+					case 3:
+						// Failed turn with no usage should not wipe saved totals.
+						msg(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -1, "message": "boom"}})
+					}
+				}
+			},
+		}, nil
+	}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := m.CreateSession("agy", t.TempDir(), "", "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Send(s.ID, "first"); err != nil {
+		t.Fatal(err)
+	}
+	sid := "agy:conv-usage"
+	waitIdle := func() {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			m.mu.Lock()
+			r := m.find(sid)
+			done := r != nil && !r.turn && r.session.Status == "idle"
+			m.mu.Unlock()
+			if done {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for turn idle")
+	}
+	waitIdle()
+	if err := m.Send(sid, "second"); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle()
+
+	tel := m.Telemetry(sid)
+	if tel.Total["input_tokens"] != float64(1600) || tel.Total["output_tokens"] != float64(400) || tel.Total["cache_read_input_tokens"] != float64(1300) || tel.Total["cache_creation_input_tokens"] != float64(50) {
+		t.Fatalf("unexpected accumulated Total: %+v", tel.Total)
+	}
+	if tel.Last["input_tokens"] != float64(600) || tel.Last["output_tokens"] != float64(150) || tel.Last["cache_read_input_tokens"] != float64(900) {
+		t.Fatalf("unexpected Last usage: %+v", tel.Last)
+	}
+
+	// Failed 3rd turn with no usage must preserve totals, even after sleeping.
+	if err := m.Send(sid, "third"); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle()
+	if err := m.Stop(sid, false); err != nil {
+		t.Fatal(err)
+	}
+	sleeping := m.Telemetry(sid)
+	if sleeping.Total["input_tokens"] != float64(1600) || sleeping.Total["output_tokens"] != float64(400) || sleeping.Total["cache_read_input_tokens"] != float64(1300) {
+		t.Fatalf("sleeping telemetry lost totals: %+v", sleeping.Total)
+	}
+}
+
+func TestAgyExternalTailDoesNotResendToolCalls(t *testing.T) {
+	home := t.TempDir()
+	logDir := filepath.Join(home, "brain", "ext-1", ".system_generated", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(logDir, "transcript.jsonl")
+	lines := []string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T10:00:00Z","content":"Run tests"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-07T10:00:01Z","content":"Running","tool_calls":[{"name":"run_command","args":{"CommandLine":"go test"}}]}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-07T10:00:02Z","content":"PASS"}`,
+	}
+	if err := os.WriteFile(transcript, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := Session{ID: "agy:ext-1", Agent: "agy", NativeID: "ext-1"}
+	events, err := readAgyTranscriptHistory(transcript, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Verify tool_call and tool_call_update produce distinct keys.
+	seenKeys := map[string]bool{}
+	for _, e := range events {
+		k := eventKey(e)
+		if k == "" || seenKeys[k] {
+			t.Fatalf("duplicate or empty eventKey %q in %s", k, e.Data)
+		}
+		seenKeys[k] = true
+	}
+	// Also verify fallback keys without historyIndex distinguish tool_call vs tool_call_update.
+	k1 := eventKey(Event{Data: json.RawMessage(`{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"tc-1"}}}`)})
+	k2 := eventKey(Event{Data: json.RawMessage(`{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1"}}}`)})
+	if k1 == k2 {
+		t.Fatalf("tool_call and tool_call_update collided on key %q", k1)
+	}
+
+	tail := &externalTail{sent: map[string]uint64{}}
+	first, _ := tail.fresh(events)
+	if len(first) != len(events) {
+		t.Fatalf("first poll sent %d want %d", len(first), len(events))
+	}
+	second, _ := tail.fresh(events)
+	if len(second) != 0 {
+		t.Fatalf("second poll re-sent %d duplicate events: %+v", len(second), second)
+	}
+	// Appending a new planner response should send only the new event.
+	lines = append(lines, `{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-07T10:00:03Z","content":"All green"}`)
+	if err := os.WriteFile(transcript, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nextEvents, err := readAgyTranscriptHistory(transcript, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, _ := tail.fresh(nextEvents)
+	if len(third) != 1 || !strings.Contains(string(third[0].Data), `"All green"`) {
+		t.Fatalf("third poll sent %d events, want only new reply: %+v", len(third), third)
+	}
+}
+
+func TestAgyHistoryCachesPaginationSkipsCloseAndPrefersTranscriptWhenActive(t *testing.T) {
+	posixOnly(t)
+	home := t.TempDir()
+	logDir := filepath.Join(home, "brain", "h-1", ".system_generated", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(logDir, "transcript.jsonl")
+	if err := os.WriteFile(transcript, []byte(
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T10:00:00Z","content":"From transcript"}`+"\n"+
+			`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-07T10:00:01Z","content":"Transcript reply"}`+"\n",
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	methodsFile := filepath.Join(home, "methods.log")
+	fakeACP := script(t, filepath.Join(home, "agy"), `
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+  method=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
+  printf '%s\n' "$method" >> `+methodsFile+`
+  case "$method" in
+    initialize)
+      printf '{"jsonrpc":"2.0","id":"%s","result":{"protocolVersion":1}}\n' "$id"
+      ;;
+    session/load)
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"h-1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Q1"}}}}\n'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"h-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"A1"}}}}\n'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"h-1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Q2"}}}}\n'
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"h-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"A2"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":"%s","result":{}}\n' "$id"
+      ;;
+    session/close)
+      printf '{"jsonrpc":"2.0","id":"%s","result":{}}\n' "$id"
+      ;;
+  esac
+done
+`)
+
+	cat := NewNativeCatalog()
+	cat.SetHomes(filepath.Join(home, "no-claude"), filepath.Join(home, "no-codex"), home)
+	spawns := 0
+	cat.startAgy = func(name string) (*agyClient, error) {
+		spawns++
+		return startAgyClientWith(agentRun{Binary: fakeACP}, name)
+	}
+	s := Session{ID: "agy:h-1", Agent: "agy", NativeID: "h-1", Cwd: home, Updated: "2026-12-07T10:00:01Z"}
+
+	// Own engine with a turn actively running: reads transcript.jsonl directly with 0 ACP spawns.
+	activePage, err := cat.HistoryWithState(s, "", 10, true, true)
+	if err != nil {
+		t.Fatalf("running own history: %v", err)
+	}
+	if spawns != 0 || len(activePage.Events) != 2 || !strings.Contains(string(activePage.Events[0].Data), `"From transcript"`) {
+		t.Fatalf("running own history spawns=%d page=%+v", spawns, activePage)
+	}
+
+	// Hold presence/<id>.lock just as a live agy acp process does.
+	presenceDir := filepath.Join(home, "presence")
+	if err := os.MkdirAll(presenceDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lockFile, err := os.Create(filepath.Join(presenceDir, "h-1.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lockFile.Close()
+	release := holdLock(lockFile)
+	defer release()
+
+	// Own engine but IDLE (turn ended / page reopen): even though our own process
+	// holds the presence lock, history uses ACP session/load (no session/close)
+	// and caches for pagination so reconcile sees full ACP fidelity.
+	p1, err := cat.HistoryWithState(s, "", 2, true, false)
+	if err != nil {
+		t.Fatalf("own idle page 1: %v", err)
+	}
+	if spawns != 1 || len(p1.Events) != 2 || !p1.HasMore || p1.Before == "" || !strings.Contains(string(p1.Events[0].Data), `"Q2"`) {
+		t.Fatalf("unexpected own idle page 1: spawns=%d page=%+v", spawns, p1)
+	}
+	p2, err := cat.HistoryWithState(s, p1.Before, 2, true, false)
+	if err != nil {
+		t.Fatalf("own idle page 2: %v", err)
+	}
+	if spawns != 1 || len(p2.Events) != 2 || p2.HasMore {
+		t.Fatalf("expected cached page 2 without extra spawn: spawns=%d page=%+v", spawns, p2)
+	}
+	// Repeat page 1 while unchanged also uses cache.
+	if _, err := cat.HistoryWithState(s, "", 2, true, false); err != nil || spawns != 1 {
+		t.Fatalf("expected cached repeat page 1: spawns=%d err=%v", spawns, err)
+	}
+	rawMethods, err := os.ReadFile(methodsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawMethods), "session/close") {
+		t.Fatalf("history must not send session/close; got methods:\n%s", rawMethods)
+	}
+
+	// Externally held session (own=false, presence/<id>.lock held): skips ACP and reads transcript directly.
+	cat.mu.Lock()
+	cat.agyHistoryCache = nil
+	cat.mu.Unlock()
+	extPage, err := cat.History(s, "", 10)
+	if err != nil || spawns != 1 || len(extPage.Events) != 2 || !strings.Contains(string(extPage.Events[0].Data), `"From transcript"`) {
+		t.Fatalf("externally held session spawned ACP or failed: spawns=%d err=%v page=%+v", spawns, err, extPage)
+	}
+}
+
+func TestAgyDeltaSegmentItemIDs(t *testing.T) {
+	m, _ := fixture(t)
+	s, err := m.Create("agy", t.TempDir(), "seg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	r := m.sessions[s.ID]
+	gen := r.generation
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "init", "result": map[string]any{"protocolVersion": 1}})
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "session", "result": map[string]any{"sessionId": "seg-1"}})
+	sid := "agy:seg-1"
+
+	upd := func(u map[string]any) {
+		m.receive(sid, gen, map[string]any{
+			"jsonrpc": "2.0",
+			"method":  "session/update",
+			"params":  map[string]any{"sessionId": "seg-1", "update": u},
+		})
+	}
+	// Thinking (2 chunks) -> Reply -> Thinking -> Tool -> Thinking.
+	upd(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "t1a"}})
+	upd(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "t1b"}})
+	upd(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "r1"}})
+	upd(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "t2"}})
+	upd(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "tc-1", "name": "read_file", "status": "in_progress"})
+	upd(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "t3"}})
+	m.receive(sid, gen, map[string]any{"jsonrpc": "2.0", "id": "turn:1", "result": map[string]any{"stopReason": "end_turn"}})
+
+	rows, err := m.store.db.Query(`SELECT data FROM events WHERE session=? AND kind='delta' ORDER BY seq`, sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	type dRow struct {
+		Item    string `json:"item"`
+		Channel string `json:"channel"`
+		Text    string `json:"text"`
+	}
+	var got []dRow
+	for rows.Next() {
+		var raw string
+		_ = rows.Scan(&raw)
+		var d dRow
+		_ = json.Unmarshal([]byte(raw), &d)
+		got = append(got, d)
+	}
+	want := []dRow{
+		{Item: "delta:agy:1", Channel: "thinking", Text: "t1at1b"},
+		{Item: "delta:agy:2", Channel: "text", Text: "r1"},
+		{Item: "delta:agy:3", Channel: "thinking", Text: "t2"},
+		{Item: "delta:agy:4", Channel: "thinking", Text: "t3"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("delta[%d]=%+v want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestAgyIgnoresForeignSessionMessages(t *testing.T) {
+	m, p := fixture(t)
+	s, err := m.Create("agy", t.TempDir(), "Main Title")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	r := m.sessions[s.ID]
+	gen := r.generation
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "init", "result": map[string]any{"protocolVersion": 1}})
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "session", "result": map[string]any{"sessionId": "main-1"}})
+	sid := "agy:main-1"
+	m.mu.Lock()
+	r.closedForks = map[string]bool{"fork-closed": true}
+	m.mu.Unlock()
+
+	// Late title update and text delta from a closed side-chat fork.
+	m.receive(sid, gen, map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/update",
+		"params": map[string]any{
+			"sessionId": "fork-closed",
+			"update":    map[string]any{"sessionUpdate": "session_info_update", "title": "Side Chat Title"},
+		},
+	})
+	m.receive(sid, gen, map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/update",
+		"params": map[string]any{
+			"sessionId": "fork-closed",
+			"update": map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "late fork text"},
+			},
+		},
+	})
+	// Late permission request from a closed fork must be auto-cancelled, not queued on main.
+	m.receive(sid, gen, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "fork-perm-9",
+		"method":  "session/request_permission",
+		"params": map[string]any{
+			"sessionId": "fork-closed",
+			"toolCall":  map[string]any{"toolCallId": "tc-x", "kind": "execute"},
+		},
+	})
+
+	m.mu.Lock()
+	m.flushDelta(r)
+	title := r.session.Title
+	pendingCount := len(r.pending)
+	status := r.session.Status
+	m.mu.Unlock()
+	if title != "Main Title" {
+		t.Fatalf("closed-fork session_info_update overwrote main title: %q", title)
+	}
+	if pendingCount != 0 || status != "idle" {
+		t.Fatalf("closed-fork permission polluted main session: pending=%d status=%s", pendingCount, status)
+	}
+	var deltaCount int
+	_ = m.store.db.QueryRow(`SELECT count(*) FROM events WHERE session=? AND kind='delta'`, sid).Scan(&deltaCount)
+	if deltaCount != 0 {
+		t.Fatalf("closed-fork delta leaked into main session: count=%d", deltaCount)
+	}
+	p.mu.Lock()
+	cancelled := false
+	for _, msg := range p.in {
+		if str(msg["id"]) == "fork-perm-9" && str(obj(obj(msg["result"])["outcome"])["outcome"]) == "cancelled" {
+			cancelled = true
+		}
+	}
+	p.mu.Unlock()
+	if !cancelled {
+		t.Fatalf("expected auto-cancel reply for closed-fork permission request, got %+v", p.in)
+	}
+
+	// Subagent permission request (not in closedForks) must NOT be cancelled and
+	// must reach the approval card normally.
+	m.receive(sid, gen, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "sub-perm-1",
+		"method":  "session/request_permission",
+		"params": map[string]any{
+			"sessionId": "subagent-7",
+			"toolCall":  map[string]any{"toolCallId": "tc-sub", "kind": "execute"},
+			"options":   []any{map[string]any{"optionId": "allow_once", "kind": "allow_once"}},
+		},
+	})
+	m.mu.Lock()
+	_, subPending := r.pending["sub-perm-1"]
+	subStatus := r.session.Status
+	m.mu.Unlock()
+	if !subPending || subStatus != "waiting" {
+		t.Fatalf("subagent permission should reach approval card: pending=%v status=%s", subPending, subStatus)
+	}
+}
+
+func TestAgyPostTurnWakeupPermissionReturnsToIdle(t *testing.T) {
+	m, _ := fixture(t)
+	s, err := m.Create("agy", t.TempDir(), "Wake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	r := m.sessions[s.ID]
+	gen := r.generation
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "init", "result": map[string]any{"protocolVersion": 1}})
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "session", "result": map[string]any{"sessionId": "wake-1"}})
+	sid := "agy:wake-1"
+
+	// Turn 1 ends -> idle (r.turn == false).
+	m.mu.Lock()
+	r.turn = true
+	r.reply = "main answer"
+	m.mu.Unlock()
+	m.receive(sid, gen, map[string]any{"jsonrpc": "2.0", "id": "turn:1", "result": map[string]any{"stopReason": "end_turn"}})
+
+	// Post-turn background wakeup arrives with a reply, a tool call, and two permission prompts.
+	m.receive(sid, gen, map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/update",
+		"params": map[string]any{
+			"sessionId": "wake-1",
+			"update": map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "Background job done"},
+			},
+		},
+	})
+	m.receive(sid, gen, map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/update",
+		"params": map[string]any{
+			"sessionId": "wake-1",
+			"update": map[string]any{
+				"sessionUpdate": "tool_call",
+				"toolCallId":    "bg-tc-1",
+				"name":          "run_command",
+				"status":        "in_progress",
+			},
+		},
+	})
+	for _, permID := range []string{"wake-perm-1", "wake-perm-2"} {
+		m.receive(sid, gen, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      permID,
+			"method":  "session/request_permission",
+			"params": map[string]any{
+				"sessionId": "wake-1",
+				"toolCall":  map[string]any{"toolCallId": "bg-tc-1", "kind": "execute"},
+				"options":   []any{map[string]any{"optionId": "allow_once", "kind": "allow_once"}},
+			},
+		})
+	}
+	if r.session.Status != "waiting" {
+		t.Fatalf("expected waiting status for post-turn approvals, got %q", r.session.Status)
+	}
+	if err := m.Reply(sid, "wake-perm-1", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r.session.Status != "waiting" {
+		t.Fatalf("expected waiting while second approval still pending, got %q", r.session.Status)
+	}
+	if err := m.Reply(sid, "wake-perm-2", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if r.session.Status != "idle" {
+		t.Fatalf("expected idle after post-turn approvals resolved (not stranded in running), got %q", r.session.Status)
+	}
+	if r.reply != "" {
+		t.Fatalf("post-turn chunk polluted r.reply: %q", r.reply)
+	}
+}
