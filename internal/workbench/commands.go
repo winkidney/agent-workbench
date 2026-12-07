@@ -66,7 +66,7 @@ var workbenchCommands = []workbenchCommand{
 	{Command: Command{Name: "permissions", ArgumentHint: "<profile>", Description: "Set what the agent may do"}},
 	{agents: "claude,codex", Command: Command{Name: "fast", ArgumentHint: "[on|off]", Description: "Toggle fast mode"}},
 	{agents: "codex", Command: Command{Name: "compact", Description: "Summarize the conversation to free context"}},
-	{agents: "codex", Command: Command{Name: "review", ArgumentHint: "[instructions]", Description: "Review the current changes for issues"}},
+	{agents: "codex,agy", Command: Command{Name: "review", ArgumentHint: "[instructions]", Description: "Review the current changes for issues"}},
 	{agents: "codex", Command: Command{Name: "goal", ArgumentHint: "[<objective>|clear|edit|pause|resume]", Description: "Set, show, pause or clear the goal of a long task"}},
 	{agents: "codex,agy", Command: Command{Name: "rename", ArgumentHint: "<name>", Description: "Rename the current session"}},
 	{Command: Command{Name: "fork", Description: "Fork the current chat into a new session"}},
@@ -311,6 +311,11 @@ func (m *Manager) RunCommand(id, name, args string) (CommandResult, error) {
 		}
 		_, err := m.Rename(id, args)
 		return res, err
+	}
+	if agent == "agy" && cmd.Name == "review" {
+		// agy reviews with its built-in code-review skill.
+		res.Sent = true
+		return res, m.Send(id, strings.TrimSpace("/code-review "+args))
 	}
 	if agent != "codex" {
 		return res, fmt.Errorf("/%s is handled by the page", cmd.Name)

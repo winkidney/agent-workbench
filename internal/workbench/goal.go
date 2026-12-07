@@ -21,10 +21,12 @@ import (
 // keeps the turn going until an evaluator finds the condition met; it
 // records each check as a goal_status attachment in the session's JSONL,
 // which is where the workbench reads it (stdout carries no goal events).
+// Antigravity runs "/goal" within the turn and reports no goal state; its
+// reply ends with an HTML comment marker once the goal is done.
 type Goal struct {
 	Objective string `json:"objective"`
 	// Codex: active, paused, blocked, usageLimited, budgetLimited, complete.
-	// Claude: active, met, failed.
+	// Claude and Antigravity: active, met (Claude also failed).
 	Status      string  `json:"status"`
 	TokensUsed  float64 `json:"tokensUsed,omitempty"`
 	TokenBudget float64 `json:"tokenBudget,omitempty"`
@@ -76,6 +78,41 @@ func claudeGoalStep(g *Goal, a map[string]any, at string) *Goal {
 		next.Checks = g.Checks + 1
 	}
 	return next
+}
+
+// agyGoalDone is what Antigravity writes (in an HTML comment) at the end of
+// the reply that finishes a goal.
+const agyGoalDone = "GOAL_COMPLETE"
+
+// agyGoalCommand reads the objective of a "/goal …" message to Antigravity.
+func agyGoalCommand(text string) (string, bool) {
+	t := strings.TrimSpace(text)
+	if !strings.HasPrefix(t, "/goal") {
+		return "", false
+	}
+	rest := t[len("/goal"):]
+	if rest != "" && rest[0] != ' ' && rest[0] != '\t' && rest[0] != '\n' {
+		return "", false
+	}
+	return strings.TrimSpace(rest), true
+}
+
+// agyGoalTurnEnded counts a turn toward the active goal, and ends the goal
+// when the reply carries Antigravity's done marker (m.mu held).
+func (m *Manager) agyGoalTurnEnded(r *runtime, usage map[string]any) {
+	if r.goal == nil || r.goal.Status != "active" {
+		return
+	}
+	g := *r.goal
+	g.TokensUsed += num(usage["inputTokens"]) + num(usage["outputTokens"])
+	if !r.began.IsZero() {
+		g.Seconds += time.Since(r.began).Seconds()
+	}
+	if strings.Contains(r.reply, agyGoalDone) {
+		g.Status = "met"
+		g.Updated = time.Now().UTC().Format(time.RFC3339)
+	}
+	m.setGoal(r, &g)
 }
 
 // claudeGoalScan follows goal_status attachments through a Claude JSONL.

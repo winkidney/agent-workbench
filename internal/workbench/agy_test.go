@@ -1130,3 +1130,151 @@ func TestRemoveAgyBrainsOnlyRemovesNamedConversations(t *testing.T) {
 		t.Fatalf("brain/c-2 must stay: %v", err)
 	}
 }
+
+func TestAgyReviewRunsCodeReviewSkill(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var proc *fakeAgyProc
+	m, err := NewManager(store, func(s Session, msg func(map[string]any), exit func(error)) (Process, error) {
+		proc = &fakeAgyProc{onInput: func(in map[string]any) {
+			id := in["id"]
+			switch str(in["method"]) {
+			case "initialize":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": 1}})
+			case "session/new":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessionId": "conv-r", "modes": map[string]any{"currentModeId": "default"}}})
+			case "session/set_mode", "session/set_config_option":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+			}
+		}}
+		return proc, nil
+	}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := m.CreateSession("agy", dir, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := m.RunCommand(s.ID, "review", "focus on error paths")
+	if err != nil || !res.Sent {
+		t.Fatalf("RunCommand review: %+v %v", res, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	text := ""
+	for time.Now().Before(deadline) && text == "" {
+		proc.mu.Lock()
+		for _, in := range proc.inputs {
+			if str(in["method"]) == "session/prompt" {
+				for _, b := range asList(obj(in["params"])["prompt"]) {
+					text += str(obj(b)["text"])
+				}
+			}
+		}
+		proc.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if text != "/code-review focus on error paths" {
+		t.Fatalf("agy /review sent %q", text)
+	}
+}
+
+func TestAgyGoalFollowsCommandAndDoneMarker(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var (
+		mu      sync.Mutex
+		prompts []string
+	)
+	m, err := NewManager(store, func(s Session, msg func(map[string]any), exit func(error)) (Process, error) {
+		return &fakeAgyProc{onInput: func(in map[string]any) {
+			id := in["id"]
+			switch str(in["method"]) {
+			case "initialize":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": 1}})
+			case "session/new":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessionId": "conv-g", "modes": map[string]any{"currentModeId": "default"}}})
+			case "session/set_mode", "session/set_config_option":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+			case "session/prompt":
+				text := str(obj(asList(obj(in["params"])["prompt"])[0])["text"])
+				mu.Lock()
+				prompts = append(prompts, text)
+				mu.Unlock()
+				reply := "Working on it."
+				if strings.Contains(text, "finish") {
+					reply = "Created a.txt. <!-- GOAL_COMPLETE\n -->"
+				}
+				go func() {
+					msg(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "conv-g", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": reply}}}})
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn", "usage": map[string]any{"inputTokens": 100.0, "outputTokens": 20.0}}})
+				}()
+			}
+		}}, nil
+	}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := m.CreateSession("agy", dir, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	goalAfterTurn := func(text string) (string, *Goal) {
+		t.Helper()
+		if err := m.Send(s.ID, text); err != nil {
+			t.Fatalf("Send %q: %v", text, err)
+		}
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			m.mu.Lock()
+			r := m.find("agy:conv-g")
+			done := r != nil && !r.turn && r.session.Status == "idle"
+			var g *Goal
+			if r != nil && r.goal != nil {
+				c := *r.goal
+				g = &c
+			}
+			m.mu.Unlock()
+			if done {
+				return "agy:conv-g", g
+			}
+		}
+		t.Fatalf("turn for %q did not end", text)
+		return "", nil
+	}
+	id, g := goalAfterTurn("/goal make a.txt")
+	if g == nil || g.Objective != "make a.txt" || g.Status != "active" || g.TokensUsed != 120 {
+		t.Fatalf("goal after a turn without the marker: %+v", g)
+	}
+	_, g = goalAfterTurn("please finish")
+	if g == nil || g.Status != "met" || g.TokensUsed != 240 {
+		t.Fatalf("goal after the done marker: %+v", g)
+	}
+	var saved *Goal
+	m.store.readSetting("goal:"+id, &saved)
+	if saved == nil || saved.Status != "met" {
+		t.Fatalf("saved goal: %+v", saved)
+	}
+	if err := m.Send(id, "/goal clear"); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	cleared := m.find(id).goal == nil
+	m.mu.Unlock()
+	mu.Lock()
+	sent := strings.Join(prompts, "|")
+	mu.Unlock()
+	if !cleared || sent != "/goal make a.txt|please finish" {
+		t.Fatalf("/goal clear must clear locally and send nothing: cleared=%v prompts=%q", cleared, sent)
+	}
+	if obj, ok := agyGoalCommand("/goals x"); ok {
+		t.Fatalf("/goals is not /goal: %q", obj)
+	}
+}

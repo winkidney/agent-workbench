@@ -335,6 +335,7 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 					failed = true
 				}
 				m.recordAgyTurnUsageLocked(r, obj(res["usage"]))
+				m.agyGoalTurnEnded(r, obj(res["usage"]))
 			}
 			if r.effective.Mode == "plan" && !failed && !r.interrupted && strings.TrimSpace(r.reply) != "" {
 				r.planReady = true
