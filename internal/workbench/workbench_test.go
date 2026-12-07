@@ -19,6 +19,18 @@ import (
 	"time"
 )
 
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "aw-test-agy-")
+	if err == nil {
+		defaultAgyHome = func() string { return dir }
+	}
+	code := m.Run()
+	if dir != "" {
+		_ = os.RemoveAll(dir)
+	}
+	os.Exit(code)
+}
+
 type fakeProcess struct {
 	mu      sync.Mutex
 	in      []map[string]any
@@ -47,7 +59,6 @@ func fixture(t *testing.T) (*Manager, *fakeProcess) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.catalog.AgyHome = t.TempDir()
 	return m, p
 }
 func TestLifecycle100Cycles(t *testing.T) {

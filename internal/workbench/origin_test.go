@@ -89,7 +89,6 @@ func TestClaudeSubagentsAreReadOnlyChildren(t *testing.T) {
 	c := NewNativeCatalog()
 	c.CodexHome = filepath.Join(root, "codex")
 	c.ClaudeHome = filepath.Join(root, "claude")
-	c.AgyHome = filepath.Join(root, "agy")
 	list, err := c.List()
 	if err != nil {
 		t.Fatal(err)
@@ -126,7 +125,6 @@ func TestWorkspacesSkipTemporaryAndChatRoots(t *testing.T) {
 	c := NewNativeCatalog()
 	c.CodexHome = filepath.Join(root, "codex")
 	c.ClaudeHome = filepath.Join(root, "claude")
-	c.AgyHome = filepath.Join(root, "agy")
 	home, _ := os.UserHomeDir()
 	work := filepath.Join(root, "work")
 	os.MkdirAll(work, 0700)
@@ -236,7 +234,6 @@ func TestCodexWorkspaceIsWhereTheThreadWasCreated(t *testing.T) {
 	c := NewNativeCatalog()
 	c.CodexHome = home
 	c.ClaudeHome = filepath.Join(root, "claude")
-	c.AgyHome = filepath.Join(root, "agy")
 	list, err := c.List()
 	if err != nil {
 		t.Fatal(err)

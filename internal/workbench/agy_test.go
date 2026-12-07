@@ -124,7 +124,6 @@ func TestAgyEngineLifecycleApprovalAndQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.catalog.AgyHome = t.TempDir()
 
 	s, err := m.CreateSession("agy", dir, "", "hello agy")
 	if err != nil {
@@ -259,7 +258,6 @@ func TestAgySideChatForkAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.catalog.AgyHome = t.TempDir()
 	m.agyClean = func(ids []string) error {
 		cleanMu.Lock()
 		cleaned = append(cleaned, ids...)
@@ -596,7 +594,6 @@ func TestAgyTurnTokenUsageAccumulatesAndPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.catalog.AgyHome = t.TempDir()
 
 	s, err := m.CreateSession("agy", t.TempDir(), "", "t1")
 	if err != nil {

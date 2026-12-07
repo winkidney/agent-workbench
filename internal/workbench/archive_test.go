@@ -143,7 +143,6 @@ INSERT INTO threads VALUES('live',?1,'live','',20,'cli','',0),('old',?1,'old',''
 	c := NewNativeCatalog()
 	c.CodexHome = codex
 	c.ClaudeHome = t.TempDir()
-	c.AgyHome = t.TempDir()
 	list, err := c.List()
 	if err != nil {
 		t.Fatal(err)

@@ -57,7 +57,7 @@ func NewNativeCatalog() *NativeCatalog {
 	if b == "" {
 		b = filepath.Join(home, ".claude")
 	}
-	c := filepath.Join(home, ".gemini", "antigravity-cli")
+	c := defaultAgyHome()
 	return &NativeCatalog{CodexHome: a, ClaudeHome: b, AgyHome: c, CodexSQLiteHome: os.Getenv("CODEX_SQLITE_HOME"), paths: map[string]string{}, startCodex: startCodexClient, startAgy: startAgyClient}
 }
 

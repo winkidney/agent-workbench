@@ -66,6 +66,13 @@ func (a *AgentsSetup) set(agent string, s AgentSetup) {
 // homeVar names the variable each CLI takes its home from.
 var homeVar = map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 
+// defaultAgyHome returns the default Antigravity CLI home directory;
+// overridden in TestMain so tests never read or write the user's ~/.gemini.
+var defaultAgyHome = func() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".gemini", "antigravity-cli")
+}
+
 // defaultHome is where a CLI keeps its data with no variable set.
 func defaultHome(agent string) string {
 	home, _ := os.UserHomeDir()
@@ -73,7 +80,7 @@ func defaultHome(agent string) string {
 	case "codex":
 		return filepath.Join(home, ".codex")
 	case "agy":
-		return filepath.Join(home, ".gemini", "antigravity-cli")
+		return defaultAgyHome()
 	default:
 		return filepath.Join(home, ".claude")
 	}

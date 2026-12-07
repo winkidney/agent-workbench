@@ -252,7 +252,6 @@ func TestOtherProcessesAndSleepingAnyway(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	p := &extraProcess{pids: []int{server.Process.Pid}}
 	m, _ := NewManager(s, func(Session, func(map[string]any), func(error)) (Process, error) { return p, nil }, time.Millisecond)
-	m.catalog.AgyHome = t.TempDir()
 	created, _ := m.Create("codex", t.TempDir(), "server")
 	_ = m.Start(created.ID)
 	r := m.sessions[created.ID]
