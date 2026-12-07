@@ -642,3 +642,63 @@ func TestAgyTurnTokenUsageAccumulatesAndPersists(t *testing.T) {
 		t.Fatalf("sleeping telemetry lost totals: %+v", sleeping.Total)
 	}
 }
+
+func TestAgyExternalTailDoesNotResendToolCalls(t *testing.T) {
+	home := t.TempDir()
+	logDir := filepath.Join(home, "brain", "ext-1", ".system_generated", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	transcript := filepath.Join(logDir, "transcript.jsonl")
+	lines := []string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T10:00:00Z","content":"Run tests"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-07T10:00:01Z","content":"Running","tool_calls":[{"name":"run_command","args":{"CommandLine":"go test"}}]}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-07T10:00:02Z","content":"PASS"}`,
+	}
+	if err := os.WriteFile(transcript, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := Session{ID: "agy:ext-1", Agent: "agy", NativeID: "ext-1"}
+	events, err := readAgyTranscriptHistory(transcript, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Verify tool_call and tool_call_update produce distinct keys.
+	seenKeys := map[string]bool{}
+	for _, e := range events {
+		k := eventKey(e)
+		if k == "" || seenKeys[k] {
+			t.Fatalf("duplicate or empty eventKey %q in %s", k, e.Data)
+		}
+		seenKeys[k] = true
+	}
+	// Also verify fallback keys without historyIndex distinguish tool_call vs tool_call_update.
+	k1 := eventKey(Event{Data: json.RawMessage(`{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"tc-1"}}}`)})
+	k2 := eventKey(Event{Data: json.RawMessage(`{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1"}}}`)})
+	if k1 == k2 {
+		t.Fatalf("tool_call and tool_call_update collided on key %q", k1)
+	}
+
+	tail := &externalTail{sent: map[string]uint64{}}
+	first, _ := tail.fresh(events)
+	if len(first) != len(events) {
+		t.Fatalf("first poll sent %d want %d", len(first), len(events))
+	}
+	second, _ := tail.fresh(events)
+	if len(second) != 0 {
+		t.Fatalf("second poll re-sent %d duplicate events: %+v", len(second), second)
+	}
+	// Appending a new planner response should send only the new event.
+	lines = append(lines, `{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-07T10:00:03Z","content":"All green"}`)
+	if err := os.WriteFile(transcript, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nextEvents, err := readAgyTranscriptHistory(transcript, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, _ := tail.fresh(nextEvents)
+	if len(third) != 1 || !strings.Contains(string(third[0].Data), `"All green"`) {
+		t.Fatalf("third poll sent %d events, want only new reply: %+v", len(third), third)
+	}
+}

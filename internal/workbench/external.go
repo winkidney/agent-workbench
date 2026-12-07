@@ -443,8 +443,9 @@ func eventKey(e Event) string {
 				ID string `json:"id"`
 			} `json:"turn"`
 			Update struct {
-				ToolCallID   string `json:"toolCallId"`
-				HistoryIndex *int   `json:"historyIndex"`
+				SessionUpdate string `json:"sessionUpdate"`
+				ToolCallID    string `json:"toolCallId"`
+				HistoryIndex  *int   `json:"historyIndex"`
 			} `json:"update"`
 		} `json:"params"`
 	}
@@ -458,10 +459,10 @@ func eventKey(e Event) string {
 		return "item:" + v.Params.Item.ID
 	case v.Params.Turn.ID != "":
 		return "turn:" + v.Params.Turn.ID
-	case v.Params.Update.ToolCallID != "":
-		return "tool:" + v.Params.Update.ToolCallID
 	case v.Params.Update.HistoryIndex != nil:
 		return fmt.Sprintf("agy:%d", *v.Params.Update.HistoryIndex)
+	case v.Params.Update.ToolCallID != "":
+		return "tool:" + v.Params.Update.SessionUpdate + ":" + v.Params.Update.ToolCallID
 	}
 	return ""
 }
