@@ -20,15 +20,12 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "aw-test-agy-")
-	if err == nil {
-		defaultAgyHome = func() string { return dir }
-	}
-	code := m.Run()
-	if dir != "" {
-		_ = os.RemoveAll(dir)
-	}
-	os.Exit(code)
+	// Point defaultAgyHome at a non-existent path without creating it on disk,
+	// so tests never read ~/.gemini and helper subprocesses (e.g. holder tests
+	// re-execing os.Args[0]) leave no /tmp directories behind if killed.
+	isolated := filepath.Join(os.TempDir(), fmt.Sprintf("aw-test-agy-nonexistent-%d", os.Getpid()))
+	defaultAgyHome = func() string { return isolated }
+	os.Exit(m.Run())
 }
 
 type fakeProcess struct {
