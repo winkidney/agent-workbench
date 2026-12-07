@@ -85,7 +85,7 @@ func (m *Manager) Fork(id string) (string, error) {
 			// busy, and one left behind would hold a late fork.
 			_ = m.Stop(s.ID, false)
 			_ = m.forgetDeleted(s.ID)
-			return "", errors.New("Codex did not fork the session; see its errors")
+			return "", errors.New(agentNames[src.Agent] + " did not fork the session; see its errors")
 		}
 	}
 }

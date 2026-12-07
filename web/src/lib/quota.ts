@@ -63,6 +63,37 @@ export function quotaWindows(
       }));
     });
   }
+  if (agent === "agy") {
+    const groups = Array.isArray(usage?.groups) ? usage.groups : [];
+    return groups.flatMap((g: any, gi: number) => {
+      const buckets = Array.isArray(g?.buckets) ? g.buckets : [];
+      const primary = gi === 0 || /gemini/i.test(String(g?.name ?? ""));
+      return buckets.map((b: any) => {
+        const rem =
+          typeof b?.remaining_fraction === "number" &&
+          Number.isFinite(b.remaining_fraction)
+            ? Math.max(0, Math.min(1, b.remaining_fraction))
+            : undefined;
+        const win = String(b?.window ?? "");
+        const kind =
+          win === "5h" ? "session" : win === "weekly" ? "weekly_all" : win || "quota";
+        const label =
+          win === "5h" ? "5h" : win === "weekly" ? "Weekly" : String(b?.name || "Quota");
+        // agy reports epoch zero when a bucket hasn't been touched yet.
+        const resetsAt =
+          b?.reset_time && !String(b.reset_time).startsWith("1970-01-01")
+            ? b.reset_time
+            : undefined;
+        return {
+          kind,
+          label,
+          scope: primary ? undefined : String(g?.name || "Other"),
+          percent: rem == null ? undefined : percent((1 - rem) * 100),
+          resetsAt,
+        };
+      });
+    });
+  }
   const rates = usage?.rate_limits;
   // Some get_usage replies carry only the older five_hour and seven_day.
   const limits = Array.isArray(rates?.limits)

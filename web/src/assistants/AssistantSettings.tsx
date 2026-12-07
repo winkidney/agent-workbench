@@ -20,7 +20,7 @@ import { IconPicker } from "./IconPicker";
 import { CatalogUpdatePanel } from "./CatalogUpdatePanel";
 import { DEFAULT_ICON } from "../components/AssistantIcon";
 
-type Agent = "claude" | "codex";
+type Agent = "claude" | "codex" | "agy";
 
 // A table as assistant.toml keeps it: only the keys that are set.
 const table = (o?: Options) => {
@@ -46,7 +46,7 @@ export function AssistantSettings({
   onOpenFile,
 }: {
   assistant: Assistant;
-  installed?: { claude?: boolean; codex?: boolean };
+  installed?: { claude?: boolean; codex?: boolean; agy?: boolean };
   onClose: () => void;
   onOpenFile?: (path: string) => void;
 }) {
@@ -58,7 +58,7 @@ export function AssistantSettings({
   const [examples, setExamples] = useState((a.examples ?? []).join("\n"));
   const [requires, setRequires] = useState((a.requires ?? []).join("\n"));
   const [agent, setAgent] = useState<Agent>(
-    a.agent === "codex" ? "codex" : "claude",
+    a.agent === "codex" ? "codex" : a.agent === "agy" ? "agy" : "claude",
   );
   const [sessions, setSessions] = useState<Assistant["sessions"]>(
     a.sessions || "per-task",
@@ -72,6 +72,7 @@ export function AssistantSettings({
     () => ({
       claude: table(a.options?.claude),
       codex: table(a.options?.codex),
+      agy: table(a.options?.agy),
     }),
   );
   const [fallbacks, setFallbacks] = useState<Options>({});
@@ -114,7 +115,7 @@ export function AssistantSettings({
     if (icon !== (a.icon || DEFAULT_ICON))
       patch.icon = icon === "file" ? "icon.png" : icon;
     const changedOptions: Partial<Record<Agent, Options>> = {};
-    for (const v of ["claude", "codex"] as Agent[])
+    for (const v of ["claude", "codex", "agy"] as Agent[])
       if (!sameTable(options[v], a.options?.[v]))
         changedOptions[v] = table(options[v]);
     if (Object.keys(changedOptions).length) patch.options = changedOptions;
@@ -219,7 +220,7 @@ export function AssistantSettings({
           <div className="routine-row">
             <span className="routine-label">Agent</span>
             <div className="agent-switch" role="radiogroup" aria-label="Agent">
-              {(["claude", "codex"] as Agent[]).map((v) => (
+              {(["claude", "codex", "agy"] as Agent[]).map((v) => (
                 <button
                   type="button"
                   role="radio"
@@ -230,14 +231,24 @@ export function AssistantSettings({
                   title={installed?.[v] === false ? "Not installed" : undefined}
                   onClick={() => setAgent(v)}
                 >
-                  {v === "claude" ? "Claude" : "Codex"}
+                  {v === "claude"
+                    ? "Claude"
+                    : v === "codex"
+                      ? "Codex"
+                      : "Antigravity"}
                 </button>
               ))}
             </div>
           </div>
           <div className="assistant-settings-block">
             <span className="routine-label">
-              Its {agent === "claude" ? "Claude" : "Codex"} sessions start with
+              Its{" "}
+              {agent === "claude"
+                ? "Claude"
+                : agent === "codex"
+                  ? "Codex"
+                  : "Antigravity"}{" "}
+              sessions start with
             </span>
             <NewSessionOptions
               agent={agent}

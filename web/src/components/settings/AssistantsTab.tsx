@@ -28,10 +28,16 @@ import {
 import { shortTime } from "../../routines/when";
 import { CatalogSection } from "../../assistants/CatalogSection";
 import { Button } from "../ui/button";
+import { AGENT_IDS, type AgentId } from "../../lib/agents";
 import { Input } from "../ui/input";
 import { SettingsDisclosure } from "./SettingsDisclosure";
 
-type Agent = "claude" | "codex";
+type Agent = AgentId;
+const SHORT_NAME: Record<AgentId, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  agy: "Antigravity",
+};
 
 function AgentChoice({
   value,
@@ -42,7 +48,7 @@ function AgentChoice({
 }) {
   return (
     <div className="agent-switch" role="radiogroup" aria-label="Agent">
-      {(["claude", "codex"] as Agent[]).map((a) => (
+      {AGENT_IDS.map((a) => (
         <button
           type="button"
           role="radio"
@@ -51,7 +57,7 @@ function AgentChoice({
           className={value === a ? "on" : ""}
           onClick={() => onChange(a)}
         >
-          {a === "claude" ? "Claude" : "Codex"}
+          {SHORT_NAME[a]}
         </button>
       ))}
     </div>
@@ -323,7 +329,9 @@ function AssistantItem({
       setBusy(false);
     }
   };
-  const agentOK = !a.error && (a.agent === "claude" || a.agent === "codex");
+  const agentOK =
+    !a.error &&
+    (a.agent === "claude" || a.agent === "codex" || a.agent === "agy");
   return (
     <li className="routine-item">
       <div className="routine-head">
@@ -344,7 +352,7 @@ function AssistantItem({
             </span>
             {agentOK && (
               <span className="assistant-agent-mark">
-                {a.agent === "claude" ? "Claude" : "Codex"}
+                {SHORT_NAME[a.agent as AgentId]}
               </span>
             )}
           </button>

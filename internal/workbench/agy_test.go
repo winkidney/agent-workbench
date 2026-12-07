@@ -1,0 +1,473 @@
+package workbench
+
+import (
+	"database/sql"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type fakeAgyProc struct {
+	mu      sync.Mutex
+	inputs  []map[string]any
+	onInput func(map[string]any)
+	stopped bool
+}
+
+func (p *fakeAgyProc) Input(v any) error {
+	b, _ := json.Marshal(v)
+	var m map[string]any
+	_ = json.Unmarshal(b, &m)
+	p.mu.Lock()
+	p.inputs = append(p.inputs, m)
+	fn := p.onInput
+	p.mu.Unlock()
+	if fn != nil {
+		go fn(m)
+	}
+	return nil
+}
+
+func (p *fakeAgyProc) Stop() error {
+	p.mu.Lock()
+	p.stopped = true
+	p.mu.Unlock()
+	return nil
+}
+
+func TestAgyEngineLifecycleApprovalAndQueue(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	var proc *fakeAgyProc
+	var onMsg func(map[string]any)
+	m, err := NewManager(store, func(s Session, msg func(map[string]any), exit func(error)) (Process, error) {
+		onMsg = msg
+		proc = &fakeAgyProc{
+			onInput: func(in map[string]any) {
+				method := str(in["method"])
+				id := in["id"]
+				switch method {
+				case "initialize":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": 1}})
+				case "session/new":
+					msg(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      id,
+						"result": map[string]any{
+							"sessionId": "conv-123",
+							"modes":     map[string]any{"currentModeId": "default"},
+							"configOptions": []any{
+								map[string]any{"id": "model", "category": "model", "currentValue": "gemini-4-neon"},
+								map[string]any{"id": "thought_level", "category": "thought_level", "currentValue": "high"},
+								map[string]any{"id": "mode", "category": "mode", "currentValue": "default"},
+							},
+						},
+					})
+				case "session/set_mode", "session/set_config_option":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+				case "session/prompt":
+					// Stream thought, tool call, permission request, wait for approval, then finish.
+					msg(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": "conv-123",
+							"update": map[string]any{
+								"sessionUpdate": "agent_thought_chunk",
+								"content":       map[string]any{"type": "text", "text": "Checking files"},
+							},
+						},
+					})
+					msg(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": "conv-123",
+							"update": map[string]any{
+								"sessionUpdate": "tool_call",
+								"toolCallId":    "tc-1",
+								"name":          "run_command",
+								"kind":          "execute",
+								"status":        "in_progress",
+								"args":          map[string]any{"CommandLine": "ls"},
+							},
+						},
+					})
+					msg(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      "perm-1",
+						"method":  "session/request_permission",
+						"params": map[string]any{
+							"sessionId": "conv-123",
+							"toolCall":  map[string]any{"toolCallId": "tc-1", "title": "ls", "kind": "execute"},
+							"options": []any{
+								map[string]any{"optionId": "allow_once", "kind": "allow_once", "name": "Allow once"},
+								map[string]any{"optionId": "allow_always", "kind": "allow_always", "name": "Always allow"},
+								map[string]any{"optionId": "reject_once", "kind": "reject_once", "name": "Reject"},
+							},
+						},
+					})
+				}
+			},
+		}
+		return proc, nil
+	}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := m.CreateSession("agy", dir, "", "hello agy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Send(s.ID, "hello agy"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait for native ID migration & permission request.
+	deadline := time.Now().Add(3 * time.Second)
+	var liveID string
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		r := m.find(s.ID)
+		if r != nil && r.session.NativeID == "conv-123" && len(r.pending) == 1 {
+			liveID = r.session.ID
+			m.mu.Unlock()
+			break
+		}
+		m.mu.Unlock()
+		time.Sleep(10 * time.Millisecond)
+	}
+	if liveID != "agy:conv-123" {
+		t.Fatalf("expected migrated session agy:conv-123 with pending approval, got %q", liveID)
+	}
+
+	// Mid-turn steer for agy should queue instead of failing.
+	steerRes, err := m.Steer(liveID, "follow up")
+	if err != nil {
+		t.Fatalf("Steer: %v", err)
+	}
+	if !steerRes.Queued {
+		t.Fatalf("expected agy steer to queue, got %+v", steerRes)
+	}
+
+	// Approve permission request.
+	if err := m.ReplyDecision(liveID, "perm-1", "allowAlways", "", nil, ""); err != nil {
+		t.Fatalf("ReplyDecision: %v", err)
+	}
+	proc.mu.Lock()
+	var permReply map[string]any
+	var turnID string
+	for _, in := range proc.inputs {
+		if str(in["id"]) == "perm-1" {
+			permReply = in
+		}
+		if str(in["method"]) == "session/prompt" {
+			turnID = str(in["id"])
+		}
+	}
+	proc.mu.Unlock()
+	if got := str(obj(obj(permReply["result"])["outcome"])["optionId"]); got != "allow_always" {
+		t.Fatalf("expected allow_always optionId, got %+v", permReply)
+	}
+
+	// Finish turn via prompt response and verify idle transition + reply capture.
+	onMsg(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  "session/update",
+		"params": map[string]any{
+			"sessionId": "conv-123",
+			"update": map[string]any{
+				"sessionUpdate": "agent_message_chunk",
+				"content":       map[string]any{"type": "text", "text": "All done."},
+			},
+		},
+	})
+	onMsg(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      turnID,
+		"result":  map[string]any{"stopReason": "end_turn"},
+	})
+
+	// Interrupt should send session/cancel notification.
+	if err := m.Interrupt(liveID); err != nil {
+		t.Fatalf("Interrupt: %v", err)
+	}
+	proc.mu.Lock()
+	sawCancel := false
+	for _, in := range proc.inputs {
+		if str(in["method"]) == "session/cancel" && str(obj(in["params"])["sessionId"]) == "conv-123" {
+			sawCancel = true
+		}
+	}
+	proc.mu.Unlock()
+	if !sawCancel {
+		t.Fatalf("expected session/cancel notification to be sent")
+	}
+}
+
+func TestAgySideChatForkAndCleanup(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	var cleaned []string
+	var cleanMu sync.Mutex
+	m, err := NewManager(store, func(s Session, msg func(map[string]any), exit func(error)) (Process, error) {
+		return &fakeAgyProc{
+			onInput: func(in map[string]any) {
+				id := in["id"]
+				switch str(in["method"]) {
+				case "initialize":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": 1}})
+				case "session/resume":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessionId": s.NativeID}})
+				case "session/fork":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessionId": "fork-999"}})
+				case "session/prompt":
+					msg(map[string]any{
+						"jsonrpc": "2.0",
+						"method":  "session/update",
+						"params": map[string]any{
+							"sessionId": "fork-999",
+							"update": map[string]any{
+								"sessionUpdate": "agent_message_chunk",
+								"content":       map[string]any{"type": "text", "text": "Side answer"},
+							},
+						},
+					})
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+				case "session/close":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+				}
+			},
+		}, nil
+	}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.agyClean = func(ids []string) error {
+		cleanMu.Lock()
+		cleaned = append(cleaned, ids...)
+		cleanMu.Unlock()
+		return nil
+	}
+
+	parent := Session{ID: "agy:main-1", Agent: "agy", NativeID: "main-1", Cwd: dir, Status: "sleeping"}
+	m.sessions[parent.ID] = &runtime{session: parent, pending: map[string]any{}, previews: map[string]*Preview{}, last: time.Now()}
+
+	sc, err := m.OpenSide(parent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SendSide(sc.ID, "quick question", "req-1"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _ := m.Side(sc.ID)
+		if cur.Status == "idle" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if err := m.CloseSide(sc.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _ := m.Side(sc.ID)
+		if cur.Status == "closed" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	cleanMu.Lock()
+	got := append([]string{}, cleaned...)
+	cleanMu.Unlock()
+	if len(got) != 1 || got[0] != "fork-999" {
+		t.Fatalf("expected agyClean([fork-999]), got %v", got)
+	}
+}
+
+func TestAgyNativeCatalogTranscriptAndDelete(t *testing.T) {
+	home := t.TempDir()
+	proj := t.TempDir()
+
+	dbPath := filepath.Join(home, "conversation_summaries.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE conversation_summaries (
+		conversation_id text PRIMARY KEY,
+		title text NOT NULL DEFAULT "",
+		preview text NOT NULL DEFAULT "",
+		step_count integer NOT NULL DEFAULT 0,
+		last_modified_time datetime NOT NULL,
+		workspace_uris text NOT NULL,
+		status text NOT NULL DEFAULT "",
+		agent_name text NOT NULL DEFAULT "",
+		parent_conversation_id text NOT NULL DEFAULT ""
+	)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsJSON, _ := json.Marshal([]string{"file://" + filepath.ToSlash(proj)})
+	_, err = db.Exec(`INSERT INTO conversation_summaries VALUES
+		('c-parent','Parent Chat','','4','2026-12-07 10:05:35+00:00',?,'','',''),
+		('c-child','','','2','2026-12-07 10:06:00+00:00',?,'','research','c-parent')`,
+		string(wsJSON), string(wsJSON))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	// Write transcript.jsonl for fallback history, usage scan and external status.
+	logDir := filepath.Join(home, "brain", "c-parent", ".system_generated", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T10:00:00Z","content":"<USER_REQUEST>\nFix bug\n</USER_REQUEST>\n<ADDITIONAL_METADATA>meta</ADDITIONAL_METADATA>"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-07T10:00:01Z","model":"gemini-4-neon-high","input_tokens":1000,"cache_read_tokens":500,"output_tokens":120,"thinking":"Inspecting","content":"Working on it","tool_calls":[{"name":"run_command","args":{"CommandLine":"go test"}}]}`,
+		`{"step_index":2,"source":"MODEL","type":"GENERIC","status":"DONE","created_at":"2026-12-07T10:00:02Z","content":"PASS"}`,
+		`{"step_index":3,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-07T10:00:03Z","model":"gemini-4-neon-high","input_tokens":1200,"cache_read_tokens":600,"output_tokens":80,"content":"Fixed."}`,
+	}
+	transcript := filepath.Join(logDir, "transcript.jsonl")
+	if err := os.WriteFile(transcript, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cat := NewNativeCatalog()
+	cat.SetHomes(filepath.Join(home, "no-claude"), filepath.Join(home, "no-codex"), home)
+	list, err := cat.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("expected 2 agy sessions (parent + subagent), got %d: %+v", len(list), list)
+	}
+	var parent, child Session
+	for _, s := range list {
+		if s.NativeID == "c-parent" {
+			parent = s
+		}
+		if s.NativeID == "c-child" {
+			child = s
+		}
+	}
+	if parent.Title != "Parent Chat" || child.ParentID != "agy:c-parent" || child.Source != "subagent" || !child.ReadOnly {
+		t.Fatalf("unexpected sessions: parent=%+v child=%+v", parent, child)
+	}
+
+	// Fallback transcript history.
+	events, err := readAgyTranscriptHistory(transcript, parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) < 5 {
+		t.Fatalf("expected >=5 converted events, got %d", len(events))
+	}
+	if !strings.Contains(string(events[0].Data), `"Fix bug"`) || strings.Contains(string(events[0].Data), "ADDITIONAL_METADATA") {
+		t.Fatalf("expected stripped USER_REQUEST, got %s", events[0].Data)
+	}
+
+	// Usage scan.
+	u := &usageScan{}
+	f, err := os.Open(transcript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := u.scan(f, "agy"); err != nil {
+		t.Fatal(err)
+	}
+	if u.t.Effective.Model != "gemini-4-neon" || u.t.Effective.Effort != "high" {
+		t.Fatalf("expected gemini-4-neon/high, got %+v", u.t.Effective)
+	}
+	if u.t.Total["output_tokens"] != float64(200) || u.t.Context["used"] != float64(1800) {
+		t.Fatalf("unexpected agy usage totals=%+v ctx=%+v", u.t.Total, u.t.Context)
+	}
+
+	// External activity state should settle to not running after final PLANNER_RESPONSE without tool calls.
+	var st activityState
+	for _, l := range lines {
+		st.apply("agy", []byte(l))
+	}
+	if st.running || !st.decided {
+		t.Fatalf("expected settled idle external state, got %+v", st)
+	}
+
+	// Native delete delegates to agyClean and forgets session.
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	m, err := NewManager(store, nil, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.catalog = cat
+	var deleted []string
+	m.agyClean = func(ids []string) error {
+		deleted = append(deleted, ids...)
+		return nil
+	}
+	if err := m.Archive("agy:c-parent"); err == nil {
+		t.Fatal("expected Archive to fail for agy")
+	}
+	if err := m.Delete("agy:c-parent"); err != nil {
+		t.Fatalf("Delete agy: %v", err)
+	}
+	if len(deleted) != 1 || deleted[0] != "c-parent" {
+		t.Fatalf("expected deleted=[c-parent], got %v", deleted)
+	}
+}
+
+func TestParseAgyModelsAndLogin(t *testing.T) {
+	raw := "\r⠋ Fetching available models...\rgemini-4-neon-high             Gemini 4 Neon (High)\n" +
+		"gemini-4-neon-low              Gemini 4 Neon (Low)\n" +
+		"gemini-4-neon-xhigh            Gemini 4 Neon (XHigh)\n" +
+		"claude-opus-5-5-medium         Claude Opus 5.5 (Medium)\n" +
+		"claude-opus-5-5-high           Claude Opus 5.5 (High)\n"
+	models := parseAgyModels(raw)
+	if len(models) != 2 {
+		t.Fatalf("expected 2 grouped models, got %d: %+v", len(models), models)
+	}
+	first := obj(models[0])
+	if str(first["id"]) != "gemini-4-neon" || str(first["displayName"]) != "Gemini 4 Neon" {
+		t.Fatalf("unexpected first model: %+v", first)
+	}
+	efforts, _ := first["supportedEffortLevels"].([]string)
+	if strings.Join(efforts, ",") != "low,high,xhigh" {
+		t.Fatalf("expected ordered efforts low,high,xhigh, got %v", efforts)
+	}
+
+	if !versionLooksRight("agy", "1.5.25") || versionLooksRight("agy", "not-a-version") {
+		t.Fatal("unexpected versionLooksRight for agy")
+	}
+
+	args, err := loginArgs("agy", "")
+	if err != nil || strings.Join(args, " ") != "acp --login --disable-telemetry" {
+		t.Fatalf("unexpected agy loginArgs: %v %v", args, err)
+	}
+	flow := &loginFlow{state: loginState{State: "starting"}}
+	flow.read("agy", "Open this link in a browser to log in with Google:\n\n  https://accounts.google.com/o/oauth2/auth?client_id=123\n\nThen paste the authorization code, or the full URL of the page you land on, and press Enter:\n")
+	if flow.state.State != "waiting" || !flow.state.NeedsCode || !strings.Contains(flow.state.URL, "accounts.google.com") {
+		t.Fatalf("unexpected agy loginFlow state: %+v", flow.state)
+	}
+}

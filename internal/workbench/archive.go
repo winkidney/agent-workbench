@@ -14,9 +14,48 @@ import (
 func (m *Manager) Archive(id string) error   { return m.threadOp(id, "thread/archive") }
 func (m *Manager) Unarchive(id string) error { return m.threadOp(id, "thread/unarchive") }
 
-// Delete removes the Codex thread for good, then everything the workbench
-// kept about it.
+// Delete removes a Codex thread or Antigravity conversation for good, then
+// everything the workbench kept about it.
 func (m *Manager) Delete(id string) error {
+	if err := m.Attach(id); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	r := m.find(id)
+	var s Session
+	var busy, live bool
+	if r != nil {
+		s = r.session
+		busy = r.turn || len(r.pending) > 0 || len(r.queue) > 0
+		live = r.proc != nil
+	}
+	m.mu.Unlock()
+	if r == nil {
+		return errors.New("session not found")
+	}
+	if s.Agent == "agy" {
+		if s.NativeID == "" {
+			return m.forgetDeleted(id)
+		}
+		if busy {
+			return errors.New("finish or interrupt the current turn first")
+		}
+		if m.isExternal(s) {
+			return errors.New("session is active in another client")
+		}
+		if live {
+			if err := m.Stop(id, false); err != nil {
+				return err
+			}
+		}
+		if err := m.agyClean([]string{s.NativeID}); err != nil {
+			return err
+		}
+		m.catalog.mu.Lock()
+		m.catalog.updated = time.Time{}
+		m.catalog.mu.Unlock()
+		return m.forgetDeleted(id)
+	}
 	if err := m.threadOp(id, "thread/delete"); err != nil {
 		return err
 	}
@@ -69,6 +108,9 @@ func (m *Manager) threadOp(id, method string) error {
 	live := r.proc != nil
 	m.mu.Unlock()
 	if s.Agent != "codex" || s.NativeID == "" {
+		if s.Agent == "agy" {
+			return errors.New("Antigravity has no native archive; hide or delete the session instead")
+		}
 		return errors.New("Claude Code has no native archive or delete; hide the session instead")
 	}
 	if busy {
@@ -136,6 +178,7 @@ type FolderResult struct {
 	Codex     int          `json:"codex"`
 	Automated int          `json:"automated"`
 	Claude    int          `json:"claude"`
+	Agy       int          `json:"agy,omitempty"`
 	Skipped   []FolderSkip `json:"skipped"`
 	Failed    []FolderSkip `json:"failed"`
 }
@@ -176,6 +219,7 @@ func (m *Manager) FolderSessions(folder, op string, dryRun bool) (FolderResult, 
 		hidden[id] = true
 	}
 	var codex []Session
+	var agy []Session
 	var claude []string
 	for _, s := range list {
 		ns := s.Workspace
@@ -185,10 +229,28 @@ func (m *Manager) FolderSessions(folder, op string, dryRun bool) (FolderResult, 
 		if !under(ns, folder) || (s.Origin != "" && s.Origin != "project" && s.Origin != "automation") || (assistants != "" && under(s.Cwd, assistants)) {
 			continue
 		}
-		if s.Agent != "codex" {
+		if s.Agent == "claude" || (s.Agent == "agy" && op == "archive") {
 			// A subagent goes with its parent.
 			if s.ParentID == "" && !hidden[s.ID] {
 				claude = append(claude, s.ID)
+			}
+			continue
+		}
+		if s.Agent == "agy" {
+			if s.NativeID == "" || s.ParentID != "" {
+				continue
+			}
+			m.mu.Lock()
+			r := m.find(s.ID)
+			busy := r != nil && (r.turn || len(r.pending) > 0 || len(r.queue) > 0)
+			m.mu.Unlock()
+			switch {
+			case busy:
+				res.Skipped = append(res.Skipped, FolderSkip{s.ID, s.Title, "at work"})
+			case m.isExternal(s):
+				res.Skipped = append(res.Skipped, FolderSkip{s.ID, s.Title, "open in another client"})
+			default:
+				agy = append(agy, s)
 			}
 			continue
 		}
@@ -211,7 +273,7 @@ func (m *Manager) FolderSessions(folder, op string, dryRun bool) (FolderResult, 
 			}
 		}
 	}
-	res.Codex, res.Claude = len(codex), len(claude)
+	res.Codex, res.Claude, res.Agy = len(codex), len(claude), len(agy)
 	if dryRun {
 		return res, nil
 	}
@@ -261,6 +323,40 @@ func (m *Manager) FolderSessions(folder, op string, dryRun bool) (FolderResult, 
 		for _, s := range codex {
 			if s.ID == f.ID && s.Origin == "automation" {
 				res.Automated--
+			}
+		}
+	}
+	if len(agy) > 0 && op == "delete" {
+		var agyIDs []string
+		var agyList []Session
+		for _, s := range agy {
+			m.mu.Lock()
+			r := m.find(s.ID)
+			live := r != nil && r.proc != nil
+			m.mu.Unlock()
+			if live {
+				if err := m.Stop(s.ID, false); err != nil {
+					res.Failed = append(res.Failed, FolderSkip{s.ID, s.Title, err.Error()})
+					res.Agy--
+					continue
+				}
+			}
+			agyIDs = append(agyIDs, s.NativeID)
+			agyList = append(agyList, s)
+		}
+		if len(agyIDs) > 0 {
+			if err := m.agyClean(agyIDs); err != nil {
+				for _, s := range agyList {
+					res.Failed = append(res.Failed, FolderSkip{s.ID, s.Title, err.Error()})
+					res.Agy--
+				}
+			} else {
+				for _, s := range agyList {
+					if err := m.forgetDeleted(s.ID); err != nil {
+						res.Failed = append(res.Failed, FolderSkip{s.ID, s.Title, err.Error()})
+						res.Agy--
+					}
+				}
 			}
 		}
 	}

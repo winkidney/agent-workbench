@@ -1,6 +1,8 @@
 // Assistants (internal/workbench/assistant.go, ADR 0010): folders in one
 // repository, each with an assistant.toml.
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { AgentId } from "./agents";
+import { AGENT_IDS } from "./agents";
 import { api } from "./api";
 import type { Options } from "../agentOptions";
 
@@ -8,7 +10,7 @@ export type Assistant = {
   dir: string;
   path: string;
   name: string;
-  agent: "claude" | "codex" | "";
+  agent: AgentId | "";
   sessions: "per-task" | "continuous" | "";
   memory: "state" | "wiki" | "";
   routines: number;
@@ -23,7 +25,7 @@ export type Assistant = {
   ready: boolean;
   // Its own session settings by agent (assistant.toml [options.<agent>],
   // ADR 0017); what one leaves out comes from Settings → Agents.
-  options?: Partial<Record<"claude" | "codex", Options>>;
+  options?: Partial<Record<AgentId, Options>>;
   error?: string;
   current?: string;
   previous?: string[];
@@ -74,7 +76,7 @@ export const UPDATE_RESULT: Record<string, string> = {
   conflict: "changed there and here: choose",
 };
 
-type Agent = "claude" | "codex";
+type Agent = AgentId;
 
 // An assistant a catalog offers (ADR 0031).
 export type CatalogEntry = {
@@ -106,7 +108,7 @@ export type MigrationItem = {
 // The agents an assistant can be installed for: its author's choice, or
 // both.
 export const agentsOf = (e: { agents?: Agent[] }): Agent[] =>
-  e.agents?.length ? e.agents : ["claude", "codex"];
+  e.agents?.length ? e.agents : [...AGENT_IDS];
 
 // A catalog's address as people say it: owner/name for GitHub.
 export const catalogName = (url: string) =>
@@ -118,8 +120,8 @@ export const catalogName = (url: string) =>
 export type Assistants = {
   root: string;
   assistants: Assistant[];
-  // The agent setting up would choose ("" when neither is installed).
-  defaultAgent?: "claude" | "codex" | "";
+  // The agent setting up would choose ("" when none is installed).
+  defaultAgent?: AgentId | "";
   // The page has heard from the server (until then root is unknown).
   loaded?: boolean;
   // The language assistants write to the user in.
@@ -129,7 +131,7 @@ export type Assistants = {
   // Moss's files the user changed that have a newer shipped version.
   mossUpdates?: string[];
   // Which agents' programs are installed.
-  installed?: { claude?: boolean; codex?: boolean };
+  installed?: Partial<Record<AgentId, boolean>>;
 };
 
 // Asks App.tsx to open an assistant's settings (assistants/AssistantSettings).

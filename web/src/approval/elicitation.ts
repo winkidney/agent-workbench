@@ -118,6 +118,7 @@ export function parseElicitation(
           : [],
     };
   }
+  if (agent === "agy") return undefined;
   if (text(v.method) !== "mcpServer/elicitation/request") return undefined;
   const p = record(v.params);
   const mode = text(p.mode);

@@ -27,23 +27,38 @@ type AgentSetup struct {
 	Home string `json:"home,omitempty"`
 }
 
+// allAgents is the canonical list of supported agent CLI identifiers.
+var allAgents = []string{"claude", "codex", "agy"}
+
+func validAgent(agent string) bool {
+	return agent == "claude" || agent == "codex" || agent == "agy"
+}
+
 // AgentsSetup is what Settings chose, per agent.
 type AgentsSetup struct {
 	Claude AgentSetup `json:"claude"`
 	Codex  AgentSetup `json:"codex"`
+	Agy    AgentSetup `json:"agy"`
 }
 
 func (a AgentsSetup) of(agent string) AgentSetup {
-	if agent == "codex" {
+	switch agent {
+	case "codex":
 		return a.Codex
+	case "agy":
+		return a.Agy
+	default:
+		return a.Claude
 	}
-	return a.Claude
 }
 
 func (a *AgentsSetup) set(agent string, s AgentSetup) {
-	if agent == "codex" {
+	switch agent {
+	case "codex":
 		a.Codex = s
-	} else {
+	case "agy":
+		a.Agy = s
+	default:
 		a.Claude = s
 	}
 }
@@ -54,10 +69,14 @@ var homeVar = map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_H
 // defaultHome is where a CLI keeps its data with no variable set.
 func defaultHome(agent string) string {
 	home, _ := os.UserHomeDir()
-	if agent == "codex" {
+	switch agent {
+	case "codex":
 		return filepath.Join(home, ".codex")
+	case "agy":
+		return filepath.Join(home, ".gemini", "antigravity-cli")
+	default:
+		return filepath.Join(home, ".claude")
 	}
-	return filepath.Join(home, ".claude")
 }
 
 // agentRun is how to start an agent's CLI: its program, and the environment
@@ -160,7 +179,7 @@ func runFor(agent string, s AgentSetup) (agentRun, error) {
 		}
 		run.Binary = path
 	}
-	if s.Home != "" {
+	if s.Home != "" && homeVar[agent] != "" {
 		run.Env = withEnv(os.Environ(), homeVar[agent], s.Home)
 	}
 	return run, nil
@@ -179,20 +198,21 @@ func (m *Manager) cacheKey(agent string) string {
 func (m *Manager) applyHomes() {
 	claude, _ := m.agentHome("claude")
 	codex, _ := m.agentHome("codex")
-	m.catalog.SetHomes(claude, codex)
+	agy, _ := m.agentHome("agy")
+	m.catalog.SetHomes(claude, codex, agy)
 	m.metaMu.Lock()
 	m.metadata = nil
 	m.metaMu.Unlock()
 }
 
 // SetHomes changes where the catalog reads native records.
-func (c *NativeCatalog) SetHomes(claude, codex string) {
+func (c *NativeCatalog) SetHomes(claude, codex, agy string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.ClaudeHome == claude && c.CodexHome == codex {
+	if c.ClaudeHome == claude && c.CodexHome == codex && c.AgyHome == agy {
 		return
 	}
-	c.ClaudeHome, c.CodexHome = claude, codex
+	c.ClaudeHome, c.CodexHome, c.AgyHome = claude, codex, agy
 	c.updated = time.Time{}
 }
 

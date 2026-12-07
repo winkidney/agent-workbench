@@ -55,7 +55,29 @@ export const CODEX_ICON = [
   "..XXXXXXXXXXXX..",
   "................",
 ];
-const AGENT_COLORS = { C: "var(--agent-claude)", X: "var(--agent-codex)" };
+export const AGY_ICON = [
+  "................",
+  "......AAAA......",
+  ".....AAAAAA.....",
+  "....AAA..AAA....",
+  "...AAA....AAA...",
+  "...AAA.AA.AAA...",
+  "..AAA..AA..AAA..",
+  "..AAAAAAAAAAAA..",
+  "..AAAAAAAAAAAA..",
+  ".AAA........AAA.",
+  ".AAA........AAA.",
+  ".AAA........AAA.",
+  "..AA........AA..",
+  "................",
+  "................",
+  "................",
+];
+const AGENT_COLORS = {
+  C: "var(--agent-claude)",
+  X: "var(--agent-codex)",
+  A: "var(--agent-agy)",
+};
 
 export function AgentIcon({
   agent,
@@ -70,17 +92,20 @@ export function AgentIcon({
   // Next to a visible agent name the icon adds nothing for screen readers.
   decorative?: boolean;
 }) {
-  const codex = agent === "codex";
-  const name = codex ? "Codex" : "Claude";
+  const kind = agent === "codex" ? "codex" : agent === "agy" ? "agy" : "claude";
+  const name =
+    kind === "codex" ? "Codex" : kind === "agy" ? "Antigravity" : "Claude";
+  const grid =
+    kind === "codex" ? CODEX_ICON : kind === "agy" ? AGY_ICON : CLAUDE_ICON;
   return (
     <PixelSvg
       w={16}
       h={16}
       scale={size / 16}
       label={decorative ? undefined : (title ?? name)}
-      className={"agent-icon " + (codex ? "codex" : "claude")}
+      className={"agent-icon " + kind}
     >
-      <Pixels grid={codex ? CODEX_ICON : CLAUDE_ICON} palette={AGENT_COLORS} />
+      <Pixels grid={grid} palette={AGENT_COLORS} />
     </PixelSvg>
   );
 }

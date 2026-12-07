@@ -77,11 +77,27 @@ func classifyLive(v map[string]any) (delta, int) {
 			return delta{Item: str(p["itemId"]), Channel: "text", Text: str(p["delta"])}, liveDelta
 		case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
 			return delta{Item: str(p["itemId"]), Channel: "thinking", Text: str(p["delta"])}, liveDelta
+		case "session/update":
+			u := obj(p["update"])
+			switch str(u["sessionUpdate"]) {
+			case "agent_message_chunk":
+				return delta{Channel: "text", Text: str(obj(u["content"])["text"])}, liveDelta
+			case "agent_thought_chunk":
+				return delta{Channel: "thinking", Text: str(obj(u["content"])["text"])}, liveDelta
+			case "usage_update", "available_commands_update", "config_option_update", "current_mode_update", "session_info_update":
+				return delta{}, liveDrop
+			}
+			return delta{}, liveKeep
+		case "session/request_permission":
+			return delta{}, liveDrop
 		}
 		if codexDropped[method] {
 			return delta{}, liveDrop
 		}
 		return delta{}, liveKeep
+	}
+	if str(v["jsonrpc"]) == "2.0" && v["id"] != nil {
+		return delta{}, liveDrop
 	}
 	switch str(v["type"]) {
 	case "stream_event":
@@ -195,6 +211,9 @@ func boundJSON(v any) any {
 func boundImage(x map[string]any) any {
 	source := obj(x["source"])
 	mime, data := str(source["media_type"]), str(source["data"])
+	if data == "" && str(x["data"]) != "" {
+		mime, data = str(x["mimeType"]), str(x["data"])
+	}
 	if data == "" {
 		head, body, ok := strings.Cut(str(x["url"]), ",")
 		if !ok || !strings.HasPrefix(head, "data:") || !strings.HasSuffix(head, ";base64") {

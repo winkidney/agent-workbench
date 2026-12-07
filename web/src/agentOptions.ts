@@ -71,6 +71,7 @@ const NAMES: Partial<Record<keyof Options, Record<string, string>>> = {
     ":danger-full-access": "Full access",
     manual: "Ask",
     acceptEdits: "Accept edits",
+    "accept-edits": "Accept edits",
     auto: "Auto",
     dontAsk: "Don't ask",
     bypassPermissions: "Bypass",

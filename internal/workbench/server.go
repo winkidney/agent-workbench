@@ -390,7 +390,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, m.AgentsView())
 	case strings.HasPrefix(path, "agents/") && (strings.HasSuffix(path, "/check") || strings.Contains(path, "/login")):
 		parts := strings.Split(path, "/")
-		if len(parts) < 3 || (parts[1] != "codex" && parts[1] != "claude") {
+		if len(parts) < 3 || !validAgent(parts[1]) {
 			http.NotFound(w, r)
 			return
 		}
@@ -473,7 +473,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, result)
 	case strings.HasPrefix(path, "agents/"):
 		parts := strings.Split(path, "/")
-		if len(parts) != 3 || (parts[1] != "codex" && parts[1] != "claude") {
+		if len(parts) != 3 || !validAgent(parts[1]) {
 			http.NotFound(w, r)
 			return
 		}

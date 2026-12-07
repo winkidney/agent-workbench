@@ -10,9 +10,9 @@ describe("catalogs", () => {
     ).toBe("winkidney/agent-workbench-assistants");
     expect(catalogName("file:///tmp/cat")).toBe("/tmp/cat");
   });
-  it("offers the agents its author made it for, or both", () => {
-    expect(agentsOf({})).toEqual(["claude", "codex"]);
-    expect(agentsOf({ agents: [] })).toEqual(["claude", "codex"]);
+  it("offers the agents its author made it for, or all", () => {
+    expect(agentsOf({})).toEqual(["claude", "codex", "agy"]);
+    expect(agentsOf({ agents: [] })).toEqual(["claude", "codex", "agy"]);
     expect(agentsOf({ agents: ["codex"] })).toEqual(["codex"]);
   });
 });

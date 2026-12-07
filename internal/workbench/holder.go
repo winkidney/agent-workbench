@@ -79,7 +79,11 @@ func (m *Manager) SessionHolder(id string) (Holder, error) {
 		h.Message = h.Name + " holds this session."
 		return h, nil
 	}
-	held, err := lockHolders(filepath.Join(m.catalog.CodexHome, "thread-writer-locks"))
+	lockDir := filepath.Join(m.catalog.CodexHome, "thread-writer-locks")
+	if s.Agent == "agy" {
+		lockDir = filepath.Join(m.catalog.AgyHome, "presence")
+	}
+	held, err := lockHolders(lockDir)
 	if err != nil {
 		h.Message = "Which program holds this session cannot be told on this system; close it there."
 		return h, nil
@@ -299,6 +303,10 @@ func describeHolder(args []string, pid int) string {
 		return fmt.Sprintf("A Codex app-server, from an editor or another app (pid %d)", pid)
 	case has("exec"):
 		return fmt.Sprintf("A codex exec run (pid %d)", pid)
+	case strings.Contains(joined, "agy") && has("acp"):
+		return fmt.Sprintf("An Antigravity ACP server, from an editor or another app (pid %d)", pid)
+	case base == "agy" || strings.Contains(joined, "/agy ") || strings.HasSuffix(joined, "/agy"):
+		return fmt.Sprintf("Antigravity CLI (pid %d)", pid)
 	case strings.Contains(joined, "claude"):
 		return fmt.Sprintf("Claude Code (pid %d)", pid)
 	case strings.Contains(joined, "codex"):

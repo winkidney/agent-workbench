@@ -17,9 +17,16 @@ export function liveSide<T extends SideStatus>(list: T[]): T | undefined {
 
 // What a running side question waits on, as the status line says it.
 export function sideVerb(agent: string, phase?: string): string {
-  const name = agent === "codex" ? "Codex" : "Claude";
+  const name =
+    agent === "codex"
+      ? "Codex"
+      : agent === "agy"
+        ? "Antigravity"
+        : "Claude";
   if (phase === "waking") return `Waking ${name}`;
-  return agent === "codex" ? "Codex is working" : "Waiting for Claude's answer";
+  return agent === "codex"
+    ? "Codex is working"
+    : `Waiting for ${name}'s answer`;
 }
 
 // Whether a message sent now steers the running answer: Codex takes it into

@@ -232,7 +232,7 @@ func writeAssistantSettings(dir string, s AssistantSettings) error {
 	list("capabilities", s.Capabilities)
 	list("examples", s.Examples)
 	list("requires", s.Requires)
-	for _, agent := range []string{"claude", "codex"} {
+	for _, agent := range allAgents {
 		o, ok := s.Options[agent]
 		if !ok {
 			continue

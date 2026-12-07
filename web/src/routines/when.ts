@@ -12,7 +12,7 @@ export type When =
 export type RoutineTarget =
   | { kind: "session"; session: string }
   | { kind: "assistant"; assistant: string; background?: boolean }
-  | { kind: "new"; agent: "claude" | "codex"; cwd: string; options?: Options };
+  | { kind: "new"; agent: "claude" | "codex" | "agy"; cwd: string; options?: Options };
 
 export type RoutineCommand = {
   run: string;
@@ -165,7 +165,7 @@ export type Draft = {
   session?: string;
   // The assistant's folder name (lib/assistants.ts).
   assistant: string;
-  agent: "claude" | "codex";
+  agent: "claude" | "codex" | "agy";
   cwd: string;
   whenKind: When["kind"];
   at: string;

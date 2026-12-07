@@ -43,7 +43,12 @@ export function newlyWaiting<S extends Waiting>(
 }
 
 export function notificationFor(s: Waiting): { title: string; body: string } {
-  const agent = s.agent === "codex" ? "Codex" : "Claude";
+  const agent =
+    s.agent === "codex"
+      ? "Codex"
+      : s.agent === "agy"
+        ? "Antigravity"
+        : "Claude";
   return {
     title: `${agent} ${ATTENTION_PHRASE[s.attention ?? ""] ?? "needs you"}`,
     body: s.title,

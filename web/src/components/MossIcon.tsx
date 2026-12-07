@@ -142,7 +142,8 @@ export function MossIcon({
   title?: string;
   decorative?: boolean;
 }) {
-  const codex = agent === "codex";
+  const kind = agent === "codex" ? "codex" : agent === "agy" ? "agy" : "claude";
+  const codex = kind === "codex";
   const big = size >= 32;
   const grid = big
     ? codex
@@ -152,19 +153,19 @@ export function MossIcon({
       ? MOSS_CODEX_16
       : MOSS_CLAUDE_16;
   const n = big ? 32 : 16;
+  const palette =
+    kind === "agy" ? { ...MOSS_COLORS, C: "var(--agent-agy)" } : MOSS_COLORS;
+  const name =
+    kind === "codex" ? "Codex" : kind === "agy" ? "Antigravity" : "Claude";
   return (
     <PixelSvg
       w={n}
       h={n}
       scale={size / n}
-      label={
-        decorative
-          ? undefined
-          : (title ?? `Moss · ${codex ? "Codex" : "Claude"}`)
-      }
-      className={"moss-icon " + (codex ? "codex" : "claude")}
+      label={decorative ? undefined : (title ?? `Moss · ${name}`)}
+      className={"moss-icon " + kind}
     >
-      <Pixels grid={grid} palette={MOSS_COLORS} />
+      <Pixels grid={grid} palette={palette} />
     </PixelSvg>
   );
 }

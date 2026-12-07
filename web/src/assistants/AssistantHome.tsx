@@ -133,12 +133,17 @@ export function AssistantHome({
     reports.length +
     waiting.reduce((n, r) => n + (r.waiting?.length ?? 0), 0);
   const now = useNow(!!routines?.some(underWay));
-  const agent = a.agent === "codex" ? "Codex" : "Claude";
+  const agent =
+    a.agent === "codex"
+      ? "Codex"
+      : a.agent === "agy"
+        ? "Antigravity"
+        : "Claude";
   return (
     <section className="assistant-home" aria-label={`${a.name}: about`}>
       <header className="assistant-home-head">
         {/* Its icon, its agent as a badge (ADR 0030). */}
-        {(a.agent === "claude" || a.agent === "codex") && (
+        {(a.agent === "claude" || a.agent === "codex" || a.agent === "agy") && (
           <AssistantIcon
             {...iconOf(a)}
             agent={a.agent}

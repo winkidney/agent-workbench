@@ -68,8 +68,11 @@ func (m *Manager) SteerWith(id, text string, images []string) (SteerResult, erro
 	if err != nil {
 		return SteerResult{}, err
 	}
-	if agent == "codex" {
+	switch agent {
+	case "codex":
 		return m.steerCodex(id, text, prepared, attach, images, pics)
+	case "agy":
+		return m.queueInstead(id, text, images, "Antigravity queues messages until the current turn finishes")
 	}
 	if isCommand(prepared) {
 		return SteerResult{}, errors.New("skills run after the turn; queue this instead")

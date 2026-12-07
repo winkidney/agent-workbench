@@ -18,7 +18,7 @@ import { Input } from "../components/ui/input";
 import { Textarea } from "../components/ui/textarea";
 import { SettingsDisclosure } from "../components/settings/SettingsDisclosure";
 
-type Agent = "claude" | "codex";
+type Agent = "claude" | "codex" | "agy";
 
 // Assistants from a catalog (ADR 0031): what it offers, Install, and for a
 // repository made before catalogs, binding its assistants to it. The
@@ -306,7 +306,11 @@ function CatalogItem({
                     onClick={() => setAgent(a)}
                   >
                     <AgentIcon agent={a} size={16} decorative />
-                    {a === "codex" ? "Codex" : "Claude"}
+                    {a === "codex"
+                      ? "Codex"
+                      : a === "agy"
+                        ? "Antigravity"
+                        : "Claude"}
                   </button>
                 ))}
               </div>

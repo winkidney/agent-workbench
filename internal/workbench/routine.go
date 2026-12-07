@@ -347,8 +347,8 @@ func (m *Manager) checkRoutine(v *Routine, now time.Time) error {
 			}
 			t.Session, t.Agent, t.Cwd, t.Options = "", "", "", nil
 		case "new":
-			if t.Agent != "codex" && t.Agent != "claude" {
-				return errors.New("agent must be codex or claude")
+			if !validAgent(t.Agent) {
+				return errors.New("agent must be codex, claude or agy")
 			}
 			dir, err := existingDir(t.Cwd)
 			if err != nil {

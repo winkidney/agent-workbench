@@ -1,3 +1,4 @@
+import { applyAgy } from "./agy";
 import { applyClaude } from "./claude";
 import { applyCodex } from "./codex";
 import {
@@ -352,7 +353,8 @@ export function applyEvent(d: Draft, e: WorkbenchEvent, ctx: Context) {
         text(record(record(data.params).item).cwd) ||
         undefined;
       if (ctx.agent === "claude") applyClaude(d, data, ctx);
-      else applyCodex(d, data, ctx);
+      else if (ctx.agent === "codex") applyCodex(d, data, ctx);
+      else applyAgy(d, data, ctx);
       d.cwd = undefined;
       return;
   }
@@ -460,7 +462,13 @@ export function reconcile(s: State, tail: State): State | null {
   // (A reply Codex cut off is in no record: not one to wait for.)
   const lastNative = [...live].reverse().find((k) => {
     const b = s.blocks.get(k)!;
-    return !b.local && !b.streaming && !b.cutOff && !k.startsWith("s:");
+    return (
+      !b.local &&
+      !b.streaming &&
+      !b.cutOff &&
+      !k.startsWith("s:") &&
+      !k.startsWith("delta:")
+    );
   });
   if (lastNative && !tail.blocks.has(lastNative)) return null;
   const prefix = s.keys.slice(0, s.liveStart);

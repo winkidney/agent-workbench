@@ -62,7 +62,7 @@ func codexPermissions(sandbox map[string]any, reviewer string) string {
 
 // builtinDefaults are the settings new sessions start with when the user saved
 // none: approvals in each CLI's automatic mode (Claude Code's auto mode,
-// Codex's auto-review).
+// Codex's auto-review, Antigravity's auto mode).
 func builtinDefaults(agent string) Options {
 	if agent == "codex" {
 		return Options{Permissions: codexAutoReview}

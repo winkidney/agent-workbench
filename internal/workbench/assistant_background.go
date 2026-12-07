@@ -170,7 +170,7 @@ func (m *Manager) inBackground(a Assistant, v AssistantChange, prompt string) As
 	if v.Source != "" {
 		extra = append(extra, filepath.ToSlash(filepath.Join(a.Dir, filepath.FromSlash(v.Source))))
 	}
-	known := a.Agent != "codex"
+	known := a.Agent == "claude"
 	// What changed before the run is not the run's doing: commit it on its
 	// own, so undoing the run leaves it. With known writes, only where the
 	// run may write; edits elsewhere stay as they are.
@@ -523,8 +523,9 @@ func (m *Manager) backgroundAgent(a Assistant, prompt string) (backgroundOut, er
 	defer cancel()
 	var cmd *exec.Cmd
 	last := ""
-	codex := a.Agent == "codex"
-	if codex {
+	var agyOut bytes.Buffer
+	switch a.Agent {
+	case "codex":
 		f, err := os.CreateTemp("", "aw-background-*.txt")
 		if err != nil {
 			return backgroundOut{}, err
@@ -533,7 +534,11 @@ func (m *Manager) backgroundAgent(a Assistant, prompt string) (backgroundOut, er
 		f.Close()
 		defer os.Remove(last)
 		cmd = run.command(append([]string{"exec", "--ephemeral", "--sandbox", "workspace-write", "--skip-git-repo-check", "--color", "never", "-C", a.Path, "--add-dir", root, "-o", last}, append(backgroundModel(a.Agent, m.assistantOptions(a)), "-")...)...)
-	} else {
+	case "agy":
+		args := []string{"-p", "--output-format", "json", "--mode", "accept-edits", "--sandbox", "--add-dir", root}
+		args = append(args, backgroundModel(a.Agent, m.assistantOptions(a))...)
+		cmd = run.command(args...)
+	default:
 		// stream-json names every file its Edit and Write calls touch: the
 		// run's commit and undo cover those alone (inBackground).
 		cmd = run.command(append([]string{"-p", "--no-session-persistence", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--add-dir", root, "--tools", backgroundTools, "--allowedTools", backgroundTools}, backgroundModel(a.Agent, m.assistantOptions(a))...)...)
@@ -544,9 +549,12 @@ func (m *Manager) backgroundAgent(a Assistant, prompt string) (backgroundOut, er
 	}
 	errs := &tailBuffer{max: routineOutputMax}
 	stream := &claudeStream{}
-	if codex {
+	switch a.Agent {
+	case "codex":
 		cmd.Stdout = errs
-	} else {
+	case "agy":
+		cmd.Stdout = &agyOut
+	default:
 		cmd.Stdout = stream
 	}
 	cmd.Stderr, cmd.Stdin = errs, strings.NewReader(prompt)
@@ -560,11 +568,31 @@ func (m *Manager) backgroundAgent(a Assistant, prompt string) (backgroundOut, er
 	group.Kill(group.PIDs())
 	group.Release()
 	out := backgroundOut{Text: errs.String()}
-	if codex {
+	switch a.Agent {
+	case "codex":
 		if b, e := os.ReadFile(last); e == nil && len(bytes.TrimSpace(b)) > 0 {
 			out.Text = string(b)
 		}
-	} else {
+	case "agy":
+		var res struct {
+			ConversationID string `json:"conversation_id"`
+			Response       string `json:"response"`
+		}
+		raw := bytes.TrimSpace(agyOut.Bytes())
+		if json.Unmarshal(raw, &res) == nil {
+			if strings.TrimSpace(res.Response) != "" {
+				out.Text = res.Response
+			}
+			if res.ConversationID != "" && m.agyClean != nil {
+				_ = m.agyClean([]string{res.ConversationID})
+				m.catalog.mu.Lock()
+				m.catalog.updated = time.Time{}
+				m.catalog.mu.Unlock()
+			}
+		} else if len(raw) > 0 {
+			out.Text = string(raw)
+		}
+	default:
 		out.Text, out.Wrote, out.Known = stream.result(errs.String())
 	}
 	if ctx.Err() == context.DeadlineExceeded {

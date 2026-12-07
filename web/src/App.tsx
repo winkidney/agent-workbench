@@ -2029,7 +2029,12 @@ export default function App() {
                   <h1>Start here.</h1>
                   <p>
                     Send a task to start{" "}
-                    {current.agent === "claude" ? "Claude Code" : "Codex"}.
+                    {current.agent === "claude"
+                      ? "Claude Code"
+                      : current.agent === "codex"
+                        ? "Codex"
+                        : "Antigravity"}
+                    .
                     <br />
                     Context and settings are managed by the local CLI.
                   </p>
@@ -2122,7 +2127,7 @@ export default function App() {
                     starting
                       ? current.status === "idle"
                         ? "Sending"
-                        : `Starting ${current.agent === "codex" ? "Codex" : "Claude"}`
+                        : `Starting ${current.agent === "codex" ? "Codex" : current.agent === "agy" ? "Antigravity" : "Claude"}`
                       : activity(transcript.state, current.status)
                   }
                   onBackground={moveToBackground}
@@ -2574,8 +2579,9 @@ export default function App() {
               </DialogTitle>
               <p>
                 <strong>{displayTitle(deleting, sidebarPrefs.prefs)}</strong>{" "}
-                will be deleted from Codex, including the Codex app and CLI.
-                This cannot be undone.
+                {deleting.agent === "agy"
+                  ? "will be deleted from Antigravity. This cannot be undone."
+                  : "will be deleted from Codex, including the Codex app and CLI. This cannot be undone."}
               </p>
               {!deleting.archived && (
                 <p className="subtle">

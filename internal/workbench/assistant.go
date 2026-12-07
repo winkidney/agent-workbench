@@ -290,15 +290,15 @@ func readAssistant(path string) (AssistantFile, error) {
 	}
 	settings.apply(&f)
 	for _, a := range f.Agents {
-		if a != "claude" && a != "codex" {
-			return f, errors.New(`agents: "claude", "codex" or both`)
+		if !validAgent(a) {
+			return f, errors.New(`agents: "claude", "codex" or "agy"`)
 		}
 	}
 	if strings.TrimSpace(f.Name) == "" {
 		return f, errors.New("name is missing")
 	}
-	if f.Agent != "claude" && f.Agent != "codex" {
-		return f, errors.New(`agent: "claude" or "codex"`)
+	if !validAgent(f.Agent) {
+		return f, errors.New(`agent: "claude", "codex" or "agy"`)
 	}
 	if f.Sessions == "" {
 		f.Sessions = "per-task"
@@ -854,7 +854,7 @@ func (m *Manager) upToDate() func() {
 // installedAgents says which agents' programs can be found.
 func (m *Manager) installedAgents() map[string]bool {
 	out := map[string]bool{}
-	for _, agent := range []string{"claude", "codex"} {
+	for _, agent := range allAgents {
 		_, err := m.cli(agent)
 		out[agent] = err == nil
 	}
@@ -862,9 +862,9 @@ func (m *Manager) installedAgents() map[string]bool {
 }
 
 // defaultAgent is the agent setting up chooses: Claude Code if it is
-// installed, else Codex; "" with neither.
+// installed, else Codex, else Antigravity; "" with none.
 func (m *Manager) defaultAgent() string {
-	for _, agent := range []string{"claude", "codex"} {
+	for _, agent := range allAgents {
 		if _, err := m.cli(agent); err == nil {
 			return agent
 		}
@@ -904,11 +904,11 @@ func (m *Manager) setUp(root, agent, name, lang string) (bool, error) {
 	}
 	if agent == "" {
 		if agent = m.defaultAgent(); agent == "" {
-			return false, errors.New("install Claude Code or Codex first (Settings → Agents)")
+			return false, errors.New("install Claude Code, Codex or Antigravity first (Settings → Agents)")
 		}
 	}
-	if agent != "claude" && agent != "codex" {
-		return false, errors.New("agent must be claude or codex")
+	if !validAgent(agent) {
+		return false, errors.New("agent must be claude, codex or agy")
 	}
 	if strings.TrimSpace(name) == "" {
 		name = mainName
@@ -1029,8 +1029,8 @@ func (m *Manager) NewAssistant(name, dir, agent, sessions string) (Assistant, er
 	if !folderName.MatchString(dir) || dir == "shared" {
 		return Assistant{}, errors.New("folder: lowercase letters, digits, - . _ (not \"shared\")")
 	}
-	if agent != "claude" && agent != "codex" {
-		return Assistant{}, errors.New("agent must be claude or codex")
+	if !validAgent(agent) {
+		return Assistant{}, errors.New("agent must be claude, codex or agy")
 	}
 	if sessions != "per-task" && sessions != "continuous" {
 		return Assistant{}, errors.New("sessions: per-task or continuous")
@@ -1286,8 +1286,8 @@ func (m *Manager) PatchAssistant(dir string, p AssistantPatch) (Assistant, error
 	}
 	switched := false
 	if agent != "" && agent != a.Agent {
-		if agent != "claude" && agent != "codex" {
-			return a, errors.New("agent must be claude or codex")
+		if !validAgent(agent) {
+			return a, errors.New("agent must be claude, codex or agy")
 		}
 		settings.Agent = agent
 		did, switched = append(did, "switch to "+agent), true
@@ -1360,7 +1360,7 @@ func (m *Manager) PatchAssistant(dir string, p AssistantPatch) (Assistant, error
 		settings.Ready = &v
 		did = append(did, map[bool]string{true: "ready", false: "not set up"}[v])
 	}
-	for _, agent := range []string{"claude", "codex"} {
+	for _, agent := range allAgents {
 		o, ok := p.Options[agent]
 		if !ok || o == a.file.Options[agent] {
 			continue
