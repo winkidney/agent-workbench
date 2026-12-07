@@ -1142,6 +1142,9 @@ func (m *Manager) ReplyWithNotes(id, key, decision, message string, answers, ann
 				r.interrupted = true
 			}()
 		}
+	} else if r.session.Agent == "agy" && str(request["method"]) == "elicitation/create" {
+		// agy's own questions, answered like an MCP elicitation.
+		reply = map[string]any{"jsonrpc": "2.0", "id": request["id"], "result": elicitationResult(decision, answers)}
 	} else if r.session.Agent == "agy" {
 		if str(request["method"]) != "session/request_permission" {
 			return errors.New("unsupported agent request; interrupt the turn instead")

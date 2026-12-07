@@ -4,6 +4,8 @@ import { list, record, text } from "../transcript/model";
 // as a small form, a page to open, or something this page cannot do.
 // Codex sends it as mcpServer/elicitation/request, Claude as an
 // "elicitation" control request; the fields follow MCP's flat form schema.
+// Antigravity asks its own questions the same way, as ACP elicitation/create
+// (a choice per question, each with an optional free-form "Other").
 
 export type Field = {
   name: string;
@@ -118,8 +120,22 @@ export function parseElicitation(
           : [],
     };
   }
-  if (agent === "agy") return undefined;
-  if (text(v.method) !== "mcpServer/elicitation/request") return undefined;
+  const method = text(v.method);
+  if (agent === "agy") {
+    if (method !== "elicitation/create") return undefined;
+    const p = record(v.params);
+    const schema = record(p.requestedSchema);
+    const form =
+      text(p.mode) !== "url" && Object.keys(record(schema.properties)).length;
+    return {
+      server: "Antigravity",
+      message: text(p.message),
+      mode: text(p.mode) === "url" ? "url" : form ? "form" : "unsupported",
+      url: text(p.url) || undefined,
+      fields: form ? fields(schema) : [],
+    };
+  }
+  if (method !== "mcpServer/elicitation/request") return undefined;
   const p = record(v.params);
   const mode = text(p.mode);
   const form =

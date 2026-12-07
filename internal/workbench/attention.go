@@ -27,6 +27,9 @@ func pendingKind(agent string, request map[string]any) string {
 		}
 		return "approval"
 	case "agy":
+		if str(request["method"]) == "elicitation/create" {
+			return "question"
+		}
 		return "approval"
 	}
 	req := obj(request["request"])

@@ -650,6 +650,14 @@ func (m *Manager) ReplySide(id, key, decision string, answers map[string]any) er
 		}
 	case "mcpServer/elicitation/request":
 		result = elicitationResult(decision, answers)
+	case "elicitation/create":
+		// agy (ACP) answers carry the JSON-RPC version.
+		if err := r.proc.Input(map[string]any{"jsonrpc": "2.0", "id": v["id"], "result": elicitationResult(decision, answers)}); err != nil {
+			return err
+		}
+		delete(sc.rt.pending, key)
+		m.sideEmit(id, "approval_resolved", map[string]any{"id": key})
+		return nil
 	case "session/request_permission":
 		rep, err := agyPermissionReply(v, decision)
 		if err != nil {

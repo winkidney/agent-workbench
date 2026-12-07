@@ -1278,3 +1278,82 @@ func TestAgyGoalFollowsCommandAndDoneMarker(t *testing.T) {
 		t.Fatalf("/goals is not /goal: %q", obj)
 	}
 }
+
+func TestAgyQuestionsArriveAsElicitation(t *testing.T) {
+	caps := obj(obj(agyInitializeRequest()["params"])["clientCapabilities"])
+	if _, ok := obj(caps["elicitation"])["form"]; !ok {
+		t.Fatalf("form elicitation must be advertised: %+v", caps)
+	}
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var proc *fakeAgyProc
+	ask := map[string]any{"jsonrpc": "2.0", "id": "7", "method": "elicitation/create", "params": map[string]any{
+		"sessionId": "conv-q", "mode": "form", "message": "The agent has a question.",
+		"requestedSchema": map[string]any{"type": "object", "properties": map[string]any{"q1": map[string]any{"type": "string", "oneOf": []any{map[string]any{"const": "1", "title": "Red"}}}}},
+	}}
+	m, err := NewManager(store, func(s Session, msg func(map[string]any), exit func(error)) (Process, error) {
+		proc = &fakeAgyProc{onInput: func(in map[string]any) {
+			id := in["id"]
+			switch str(in["method"]) {
+			case "initialize":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": 1}})
+			case "session/new":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessionId": "conv-q", "modes": map[string]any{"currentModeId": "default"}}})
+			case "session/set_mode", "session/set_config_option":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+			case "session/prompt":
+				go msg(ask)
+			}
+		}}
+		return proc, nil
+	}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := m.CreateSession("agy", dir, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Send(s.ID, "ask me"); err != nil {
+		t.Fatal(err)
+	}
+	id := "agy:conv-q"
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		m.mu.Lock()
+		r := m.find(id)
+		got := r != nil && len(r.pending) == 1
+		kind := ""
+		if got {
+			kind = attentionOf(r)
+		}
+		m.mu.Unlock()
+		if got {
+			if kind != "question" {
+				t.Fatalf("attention = %q, want question", kind)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("elicitation never became pending")
+		}
+	}
+	if err := m.ReplyDecision(id, "7", "allow", "", map[string]any{"q1": "1"}, ""); err != nil {
+		t.Fatalf("ReplyDecision: %v", err)
+	}
+	proc.mu.Lock()
+	defer proc.mu.Unlock()
+	var reply map[string]any
+	for _, in := range proc.inputs {
+		if str(in["id"]) == "7" {
+			reply = in
+		}
+	}
+	res := obj(reply["result"])
+	if str(reply["jsonrpc"]) != "2.0" || str(res["action"]) != "accept" || str(obj(res["content"])["q1"]) != "1" {
+		t.Fatalf("elicitation reply: %+v", reply)
+	}
+}

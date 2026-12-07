@@ -19,8 +19,10 @@ func agyInitializeRequest() map[string]any {
 		"id":      "init",
 		"method":  "initialize",
 		"params": map[string]any{
-			"protocolVersion":    1,
-			"clientCapabilities": map[string]any{},
+			"protocolVersion": 1,
+			// With form elicitation, agy asks its questions (ask_question,
+			// teamwork interviews) as elicitation/create instead of as text.
+			"clientCapabilities": map[string]any{"elicitation": map[string]any{"form": map[string]any{}}},
 			"clientInfo":         map[string]any{"name": "agent_workbench", "version": Version},
 		},
 	}
@@ -245,6 +247,8 @@ func agyRejectClosedFork(r *runtime, v map[string]any) bool {
 				"id":      v["id"],
 				"result":  map[string]any{"outcome": map[string]any{"outcome": "cancelled"}},
 			})
+		} else if method == "elicitation/create" {
+			_ = r.proc.Input(map[string]any{"jsonrpc": "2.0", "id": v["id"], "result": map[string]any{"action": "cancel"}})
 		} else {
 			_ = r.proc.Input(map[string]any{
 				"jsonrpc": "2.0",
@@ -364,9 +368,9 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 		return
 	}
 
-	// Agent-to-client requests (approvals).
+	// Agent-to-client requests (approvals and questions).
 	if v["id"] != nil && method != "" {
-		if method == "session/request_permission" {
+		if method == "session/request_permission" || method == "elicitation/create" {
 			key := fmt.Sprint(v["id"])
 			r.pending[key] = v
 			m.emit(r.session.ID, "approval", m.approvalData(r, key, v))

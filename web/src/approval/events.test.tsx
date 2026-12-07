@@ -54,6 +54,54 @@ describe("MCP elicitation", () => {
     ]);
   });
 
+  it("reads Antigravity's questions", () => {
+    const request = {
+      jsonrpc: "2.0",
+      id: "2",
+      method: "elicitation/create",
+      params: {
+        sessionId: "s",
+        toolCallId: "call_1",
+        mode: "form",
+        message: "The agent has a question.",
+        requestedSchema: {
+          type: "object",
+          properties: {
+            q1: {
+              type: "string",
+              title: "Which color?",
+              oneOf: [
+                { const: "1", title: "Red" },
+                { const: "2", title: "Blue" },
+              ],
+            },
+            q1_other: { type: "string", title: "Other" },
+            q2: {
+              type: "array",
+              title: "Which not?",
+              items: { anyOf: [{ const: "a", title: "(a) Copy" }] },
+            },
+          },
+        },
+      },
+    };
+    const e = parseElicitation("agy", request)!;
+    expect(e.server).toBe("Antigravity");
+    expect(e.mode).toBe("form");
+    expect(e.fields.map((f) => [f.name, f.type])).toEqual([
+      ["q1", "select"],
+      ["q1_other", "text"],
+      ["q2", "multi"],
+    ]);
+    expect(e.fields[0].options?.[1]).toEqual({ value: "2", label: "Blue" });
+    expect(parseRequest("agy", request, () => undefined).kind).toBe(
+      "elicitation",
+    );
+    expect(
+      parseElicitation("agy", { method: "session/request_permission" }),
+    ).toBeUndefined();
+  });
+
   it("reads Claude's, in the server's order, and URLs", () => {
     const e = parseElicitation("claude", {
       type: "control_request",
