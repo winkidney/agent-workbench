@@ -297,10 +297,12 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 					m.emit(r.session.ID, "error", v["error"])
 				}
 			} else {
-				stopReason := str(obj(v["result"])["stopReason"])
+				res := obj(v["result"])
+				stopReason := str(res["stopReason"])
 				if stopReason == "cancelled" || stopReason == "error" || stopReason == "refusal" {
 					failed = true
 				}
+				m.recordAgyTurnUsageLocked(r, obj(res["usage"]))
 			}
 			if r.effective.Mode == "plan" && !failed && !r.interrupted && strings.TrimSpace(r.reply) != "" {
 				r.planReady = true
@@ -309,8 +311,14 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 			r.pending = map[string]any{}
 			r.phase = ""
 			r.detail, r.detailKind = "", ""
-			if !r.began.IsZero() && r.turnOut > 0 {
-				r.average = r.turnOut / time.Since(r.began).Seconds()
+			if !r.began.IsZero() {
+				out, _ := r.usage["output_tokens"].(float64)
+				if out == 0 {
+					out = r.turnOut
+				}
+				if out > 0 {
+					r.average = out / time.Since(r.began).Seconds()
+				}
 			}
 			m.saveAgyTelemetryLocked(r)
 			m.status(r, "idle")
@@ -385,20 +393,84 @@ func (m *Manager) agyCommandsKey(cwd string) string {
 	return "agy-commands:" + m.cacheKey("agy") + ":" + cwd
 }
 
-func (m *Manager) saveAgyTelemetryLocked(r *runtime) {
-	ctx := r.context
-	if ctx == nil {
+// recordAgyTurnUsageLocked records token counts returned by ACP session/prompt
+// using the same keys as Claude/native agy usage scans (m.mu held).
+func (m *Manager) recordAgyTurnUsageLocked(r *runtime, u map[string]any) {
+	if len(u) == 0 {
+		return
+	}
+	in := num(u["inputTokens"])
+	out := num(u["outputTokens"])
+	cacheRead := num(u["cachedReadTokens"])
+	cacheWrite := num(u["cachedWriteTokens"])
+	thought := num(u["thoughtTokens"])
+	if in == 0 && out == 0 && cacheRead == 0 && cacheWrite == 0 && thought == 0 {
+		return
+	}
+	turnUsage := map[string]any{
+		"input_tokens":            in,
+		"output_tokens":           out,
+		"cache_read_input_tokens": cacheRead,
+	}
+	if cacheWrite > 0 {
+		turnUsage["cache_creation_input_tokens"] = cacheWrite
+	}
+	if thought > 0 {
+		turnUsage["thought_tokens"] = thought
+	}
+	r.usage = turnUsage
+	if r.total == nil {
+		r.total = map[string]any{}
 		var saved Telemetry
 		m.store.readSetting("telemetry:"+r.session.ID, &saved)
+		for k, val := range saved.Total {
+			r.total[k] = val
+		}
+	}
+	add := func(k string, n float64) {
+		if n == 0 {
+			return
+		}
+		old, _ := r.total[k].(float64)
+		r.total[k] = old + n
+	}
+	add("input_tokens", in)
+	add("output_tokens", out)
+	add("cache_read_input_tokens", cacheRead)
+	add("cache_creation_input_tokens", cacheWrite)
+	add("thought_tokens", thought)
+	if r.context == nil {
+		if used := in + cacheRead + cacheWrite; used > 0 {
+			r.context = map[string]any{"used": used, "estimated": false}
+		}
+	}
+}
+
+func (m *Manager) saveAgyTelemetryLocked(r *runtime) {
+	var saved Telemetry
+	m.store.readSetting("telemetry:"+r.session.ID, &saved)
+	ctx := r.context
+	if ctx == nil {
 		ctx = saved.Context
 	}
+	total := r.total
+	last := r.usage
+	updated := saved.Updated
+	if total != nil {
+		updated = time.Now().UTC().Format(time.RFC3339)
+	} else {
+		total = saved.Total
+		if last == nil {
+			last = saved.Last
+		}
+	}
 	m.store.setting("telemetry:"+r.session.ID, Telemetry{
-		Total:     r.total,
-		Last:      r.usage,
+		Total:     total,
+		Last:      last,
 		Context:   ctx,
 		Effective: r.effective,
 		Average:   r.average,
-		Updated:   time.Now().UTC().Format(time.RFC3339),
+		Updated:   updated,
 		Scope:     "Native CLI session totals",
 	})
 }

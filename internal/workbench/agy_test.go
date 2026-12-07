@@ -527,3 +527,118 @@ printf '{"conversation_id":"bg-conv-1","response":"Updated notes\\nSummary: upda
 		t.Fatalf("unexpected argv passed to agy: %q", gotLines)
 	}
 }
+
+func TestAgyTurnTokenUsageAccumulatesAndPersists(t *testing.T) {
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	turnNum := 0
+	m, err := NewManager(store, func(s Session, msg func(map[string]any), exit func(error)) (Process, error) {
+		return &fakeAgyProc{
+			onInput: func(in map[string]any) {
+				method := str(in["method"])
+				id := in["id"]
+				switch method {
+				case "initialize":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": 1}})
+				case "session/new":
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessionId": "conv-usage"}})
+				case "session/prompt":
+					turnNum++
+					switch turnNum {
+					case 1:
+						msg(map[string]any{
+							"jsonrpc": "2.0",
+							"id":      id,
+							"result": map[string]any{
+								"stopReason": "end_turn",
+								"usage": map[string]any{
+									"inputTokens":       float64(1000),
+									"outputTokens":      float64(250),
+									"cachedReadTokens":  float64(400),
+									"cachedWriteTokens": float64(50),
+									"thoughtTokens":     float64(80),
+									"totalTokens":       float64(1780),
+								},
+							},
+						})
+					case 2:
+						msg(map[string]any{
+							"jsonrpc": "2.0",
+							"id":      id,
+							"result": map[string]any{
+								"stopReason": "end_turn",
+								"usage": map[string]any{
+									"inputTokens":      float64(600),
+									"outputTokens":     float64(150),
+									"cachedReadTokens": float64(900),
+									"totalTokens":      float64(1650),
+								},
+							},
+						})
+					case 3:
+						// Failed turn with no usage should not wipe saved totals.
+						msg(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -1, "message": "boom"}})
+					}
+				}
+			},
+		}, nil
+	}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.catalog.AgyHome = t.TempDir()
+
+	s, err := m.CreateSession("agy", t.TempDir(), "", "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Send(s.ID, "first"); err != nil {
+		t.Fatal(err)
+	}
+	sid := "agy:conv-usage"
+	waitIdle := func() {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			m.mu.Lock()
+			r := m.find(sid)
+			done := r != nil && !r.turn && r.session.Status == "idle"
+			m.mu.Unlock()
+			if done {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for turn idle")
+	}
+	waitIdle()
+	if err := m.Send(sid, "second"); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle()
+
+	tel := m.Telemetry(sid)
+	if tel.Total["input_tokens"] != float64(1600) || tel.Total["output_tokens"] != float64(400) || tel.Total["cache_read_input_tokens"] != float64(1300) || tel.Total["cache_creation_input_tokens"] != float64(50) {
+		t.Fatalf("unexpected accumulated Total: %+v", tel.Total)
+	}
+	if tel.Last["input_tokens"] != float64(600) || tel.Last["output_tokens"] != float64(150) || tel.Last["cache_read_input_tokens"] != float64(900) {
+		t.Fatalf("unexpected Last usage: %+v", tel.Last)
+	}
+
+	// Failed 3rd turn with no usage must preserve totals, even after sleeping.
+	if err := m.Send(sid, "third"); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle()
+	if err := m.Stop(sid, false); err != nil {
+		t.Fatal(err)
+	}
+	sleeping := m.Telemetry(sid)
+	if sleeping.Total["input_tokens"] != float64(1600) || sleeping.Total["output_tokens"] != float64(400) || sleeping.Total["cache_read_input_tokens"] != float64(1300) {
+		t.Fatalf("sleeping telemetry lost totals: %+v", sleeping.Total)
+	}
+}
