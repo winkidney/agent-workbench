@@ -509,6 +509,25 @@ func backgroundModel(agent string, o Options) []string {
 	return args
 }
 
+// Linux caps a single argv string at MAX_ARG_STRLEN (128 KiB).
+const agyMaxPromptArg = 120 * 1024
+
+// agyBackgroundArgs builds the command-line arguments for a non-interactive
+// background agy run. agy's --print flag takes its prompt as a value (it does
+// not read stdin), so using --print=<prompt> prevents prompts starting with
+// "-" from being parsed as flags and avoids -p swallowing --output-format.
+func agyBackgroundArgs(prompt, root string, o Options) ([]string, error) {
+	if len(prompt) > agyMaxPromptArg {
+		return nil, fmt.Errorf("agy background prompt too large for --print (%d bytes, max %d)", len(prompt), agyMaxPromptArg)
+	}
+	args := []string{"--print=" + prompt, "--output-format", "json", "--mode", "accept-edits", "--sandbox"}
+	if root != "" {
+		args = append(args, "--add-dir", root)
+	}
+	args = append(args, backgroundModel("agy", o)...)
+	return args, nil
+}
+
 // backgroundAgent runs the assistant's agent once, without a session the
 // sidebar shows, limited to reading and editing files in the repository:
 // Claude with only the file tools and no MCP servers; Codex in its
@@ -535,8 +554,10 @@ func (m *Manager) backgroundAgent(a Assistant, prompt string) (backgroundOut, er
 		defer os.Remove(last)
 		cmd = run.command(append([]string{"exec", "--ephemeral", "--sandbox", "workspace-write", "--skip-git-repo-check", "--color", "never", "-C", a.Path, "--add-dir", root, "-o", last}, append(backgroundModel(a.Agent, m.assistantOptions(a)), "-")...)...)
 	case "agy":
-		args := []string{"-p", "--output-format", "json", "--mode", "accept-edits", "--sandbox", "--add-dir", root}
-		args = append(args, backgroundModel(a.Agent, m.assistantOptions(a))...)
+		args, err := agyBackgroundArgs(prompt, root, m.assistantOptions(a))
+		if err != nil {
+			return backgroundOut{}, err
+		}
 		cmd = run.command(args...)
 	default:
 		// stream-json names every file its Edit and Write calls touch: the
@@ -557,7 +578,10 @@ func (m *Manager) backgroundAgent(a Assistant, prompt string) (backgroundOut, er
 	default:
 		cmd.Stdout = stream
 	}
-	cmd.Stderr, cmd.Stdin = errs, strings.NewReader(prompt)
+	cmd.Stderr = errs
+	if a.Agent != "agy" {
+		cmd.Stdin = strings.NewReader(prompt)
+	}
 	group, err := startGroup(cmd)
 	if err != nil {
 		return backgroundOut{}, err
@@ -577,11 +601,14 @@ func (m *Manager) backgroundAgent(a Assistant, prompt string) (backgroundOut, er
 		var res struct {
 			ConversationID string `json:"conversation_id"`
 			Response       string `json:"response"`
+			Error          string `json:"error"`
 		}
 		raw := bytes.TrimSpace(agyOut.Bytes())
 		if json.Unmarshal(raw, &res) == nil {
 			if strings.TrimSpace(res.Response) != "" {
 				out.Text = res.Response
+			} else if strings.TrimSpace(res.Error) != "" {
+				out.Text = res.Error
 			}
 			if res.ConversationID != "" && m.agyClean != nil {
 				_ = m.agyClean([]string{res.ConversationID})

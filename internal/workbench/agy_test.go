@@ -473,3 +473,57 @@ func TestParseAgyModelsAndLogin(t *testing.T) {
 		t.Fatalf("unexpected agy loginFlow state: %+v", flow.state)
 	}
 }
+
+func TestAgyBackgroundArgsAndRun(t *testing.T) {
+	posixOnly(t)
+	args, err := agyBackgroundArgs("--check status", "/root/assistants", Options{Model: "gemini-4-neon", Effort: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"--print=--check status", "--output-format", "json", "--mode", "accept-edits", "--sandbox", "--add-dir", "/root/assistants", "--model", "gemini-4-neon", "--effort", "high"}
+	if len(args) != len(want) {
+		t.Fatalf("args len=%d want=%d: %v", len(args), len(want), args)
+	}
+	for i := range want {
+		if args[i] != want[i] {
+			t.Fatalf("arg[%d]=%q want %q (all=%v)", i, args[i], want[i], args)
+		}
+	}
+	if _, err := agyBackgroundArgs(strings.Repeat("a", agyMaxPromptArg+1), "/root", Options{}); err == nil {
+		t.Fatal("expected error for oversized agy background prompt")
+	}
+
+	m, _ := fixture(t)
+	dir := t.TempDir()
+	argsFile := filepath.Join(dir, "argv.txt")
+	fakeAgy := script(t, filepath.Join(dir, "agy"), `
+for a in "$@"; do printf '%s\n' "$a" >> `+argsFile+`; done
+printf '{"conversation_id":"bg-conv-1","response":"Updated notes\\nSummary: updated notes"}\n'
+`)
+	m.agents.Agy = AgentSetup{Path: fakeAgy}
+	_ = m.store.setting("assistants", assistantsSetting{Root: dir})
+	var cleaned []string
+	m.agyClean = func(ids []string) error {
+		cleaned = append(cleaned, ids...)
+		return nil
+	}
+	a := Assistant{Dir: "main", Agent: "agy", Path: dir}
+	out, err := m.backgroundAgent(a, "Summarize today")
+	if err != nil {
+		t.Fatalf("backgroundAgent: %v", err)
+	}
+	if !strings.Contains(out.Text, "Summary: updated notes") {
+		t.Fatalf("unexpected background output: %q", out.Text)
+	}
+	if len(cleaned) != 1 || cleaned[0] != "bg-conv-1" {
+		t.Fatalf("expected agyClean([bg-conv-1]), got %v", cleaned)
+	}
+	rawArgs, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotLines := strings.Split(strings.TrimSpace(string(rawArgs)), "\n")
+	if len(gotLines) < 8 || gotLines[0] != "--print=Summarize today" || gotLines[1] != "--output-format" || gotLines[2] != "json" {
+		t.Fatalf("unexpected argv passed to agy: %q", gotLines)
+	}
+}
