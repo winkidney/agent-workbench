@@ -643,16 +643,16 @@ func (c *NativeCatalog) claudeOwnerWith(s Session, ours func(pid int) bool, foun
 	return "", false
 }
 func (c *NativeCatalog) History(s Session, before string, limit int) (HistoryPage, error) {
-	return c.HistoryWithActive(s, before, limit, false)
+	return c.HistoryWithState(s, before, limit, false, false)
 }
 
-func (c *NativeCatalog) HistoryWithActive(s Session, before string, limit int, active bool) (HistoryPage, error) {
+func (c *NativeCatalog) HistoryWithState(s Session, before string, limit int, own, running bool) (HistoryPage, error) {
 	_, err := c.List()
 	if err != nil {
 		return HistoryPage{}, err
 	}
 	if s.Agent == "agy" {
-		return c.agyHistory(s, before, limit, active)
+		return c.agyHistory(s, before, limit, own, running)
 	}
 	if s.Agent == "codex" {
 		page, err := c.codexHistory(s, before, limit)

@@ -751,43 +751,16 @@ done
 	}
 	s := Session{ID: "agy:h-1", Agent: "agy", NativeID: "h-1", Cwd: home, Updated: "2026-12-07T10:00:01Z"}
 
-	// Active session (owned by workbench): reads transcript.jsonl directly with 0 ACP spawns.
-	activePage, err := cat.HistoryWithActive(s, "", 10, true)
+	// Own engine with a turn actively running: reads transcript.jsonl directly with 0 ACP spawns.
+	activePage, err := cat.HistoryWithState(s, "", 10, true, true)
 	if err != nil {
-		t.Fatalf("active history: %v", err)
+		t.Fatalf("running own history: %v", err)
 	}
 	if spawns != 0 || len(activePage.Events) != 2 || !strings.Contains(string(activePage.Events[0].Data), `"From transcript"`) {
-		t.Fatalf("active history spawns=%d page=%+v", spawns, activePage)
+		t.Fatalf("running own history spawns=%d page=%+v", spawns, activePage)
 	}
 
-	// Idle session: spawns ACP once, sends session/load (never session/close), caches for page 2.
-	p1, err := cat.HistoryWithActive(s, "", 2, false)
-	if err != nil {
-		t.Fatalf("idle page 1: %v", err)
-	}
-	if spawns != 1 || len(p1.Events) != 2 || !p1.HasMore || p1.Before == "" {
-		t.Fatalf("unexpected page 1: spawns=%d page=%+v", spawns, p1)
-	}
-	p2, err := cat.HistoryWithActive(s, p1.Before, 2, false)
-	if err != nil {
-		t.Fatalf("idle page 2: %v", err)
-	}
-	if spawns != 1 || len(p2.Events) != 2 || p2.HasMore {
-		t.Fatalf("expected cached page 2 without extra spawn: spawns=%d page=%+v", spawns, p2)
-	}
-	// Repeat page 1 while unchanged also uses cache.
-	if _, err := cat.HistoryWithActive(s, "", 2, false); err != nil || spawns != 1 {
-		t.Fatalf("expected cached repeat page 1: spawns=%d err=%v", spawns, err)
-	}
-	rawMethods, err := os.ReadFile(methodsFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(rawMethods), "session/close") {
-		t.Fatalf("history must not send session/close; got methods:\n%s", rawMethods)
-	}
-
-	// Externally locked session (presence/<id>.lock) also skips ACP and reads transcript directly.
+	// Hold presence/<id>.lock just as a live agy acp process does.
 	presenceDir := filepath.Join(home, "presence")
 	if err := os.MkdirAll(presenceDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -799,7 +772,37 @@ done
 	defer lockFile.Close()
 	release := holdLock(lockFile)
 	defer release()
-	// Reset cache and confirm Busy(s) avoids spawning ACP.
+
+	// Own engine but IDLE (turn ended / page reopen): even though our own process
+	// holds the presence lock, history uses ACP session/load (no session/close)
+	// and caches for pagination so reconcile sees full ACP fidelity.
+	p1, err := cat.HistoryWithState(s, "", 2, true, false)
+	if err != nil {
+		t.Fatalf("own idle page 1: %v", err)
+	}
+	if spawns != 1 || len(p1.Events) != 2 || !p1.HasMore || p1.Before == "" || !strings.Contains(string(p1.Events[0].Data), `"Q2"`) {
+		t.Fatalf("unexpected own idle page 1: spawns=%d page=%+v", spawns, p1)
+	}
+	p2, err := cat.HistoryWithState(s, p1.Before, 2, true, false)
+	if err != nil {
+		t.Fatalf("own idle page 2: %v", err)
+	}
+	if spawns != 1 || len(p2.Events) != 2 || p2.HasMore {
+		t.Fatalf("expected cached page 2 without extra spawn: spawns=%d page=%+v", spawns, p2)
+	}
+	// Repeat page 1 while unchanged also uses cache.
+	if _, err := cat.HistoryWithState(s, "", 2, true, false); err != nil || spawns != 1 {
+		t.Fatalf("expected cached repeat page 1: spawns=%d err=%v", spawns, err)
+	}
+	rawMethods, err := os.ReadFile(methodsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawMethods), "session/close") {
+		t.Fatalf("history must not send session/close; got methods:\n%s", rawMethods)
+	}
+
+	// Externally held session (own=false, presence/<id>.lock held): skips ACP and reads transcript directly.
 	cat.mu.Lock()
 	cat.agyHistoryCache = nil
 	cat.mu.Unlock()

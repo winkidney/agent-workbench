@@ -278,12 +278,14 @@ func agyHistoryStamp(transcriptPath, updated string) string {
 }
 
 // agyHistory reads an Antigravity session's history.
-// When the session is active (running in this workbench or held externally), it
-// reads transcript.jsonl directly instead of spawning a second agy acp process.
-// For idle sessions, it runs a single session/load (without session/close, which
-// could stop background tasks) and caches the result so pagination stays fast
-// and keeps consistent event keys across pages.
-func (c *NativeCatalog) agyHistory(s Session, before string, limit int, active bool) (HistoryPage, error) {
+// When a turn is actively running in this workbench (own && running) or the
+// session is held by an external client (!own && c.Busy(s)), it reads
+// transcript.jsonl directly instead of spawning a second agy acp process.
+// When idle (including when this workbench holds an idle agy acp engine, which
+// owns the presence lock itself), it runs a single session/load (without
+// session/close) and caches the result so turn-end reconciliation, page
+// reopen, and pagination stay fast with full ACP fidelity and consistent keys.
+func (c *NativeCatalog) agyHistory(s Session, before string, limit int, own, running bool) (HistoryPage, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 80
 	}
@@ -293,7 +295,7 @@ func (c *NativeCatalog) agyHistory(s Session, before string, limit int, active b
 		path = filepath.Join(c.AgyHome, "brain", s.NativeID, ".system_generated", "logs", "transcript.jsonl")
 	}
 	stamp := agyHistoryStamp(path, s.Updated)
-	preferTranscript := active || c.Busy(s)
+	preferTranscript := (own && running) || (!own && c.Busy(s))
 	if c.agyHistoryCache != nil {
 		if entry, ok := c.agyHistoryCache[s.ID]; ok {
 			// Paginating backwards always serves from the cached snapshot so
