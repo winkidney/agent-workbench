@@ -7,6 +7,7 @@ import {
   type State,
 } from "./reducer";
 import type { WorkbenchEvent } from "./model";
+import { agyPendingPlan } from "./agy";
 
 const ev = (
   seq: number,
@@ -167,9 +168,21 @@ describe("agy transcript adapter", () => {
       emptyState(),
       [
         ev(1, "user", { text: "Explain" }),
-        ev(2, "delta", { item: "delta:agy:1", channel: "thinking", text: "First thought" }),
-        ev(3, "delta", { item: "delta:agy:2", channel: "text", text: "Partial reply" }),
-        ev(4, "delta", { item: "delta:agy:3", channel: "thinking", text: "Second thought" }),
+        ev(2, "delta", {
+          item: "delta:agy:1",
+          channel: "thinking",
+          text: "First thought",
+        }),
+        ev(3, "delta", {
+          item: "delta:agy:2",
+          channel: "text",
+          text: "Partial reply",
+        }),
+        ev(4, "delta", {
+          item: "delta:agy:3",
+          channel: "thinking",
+          text: "Second thought",
+        }),
         ev(5, "status", { status: "idle" }),
       ],
       { agent: "agy", history: false },
@@ -215,5 +228,42 @@ describe("agy transcript adapter", () => {
     const merged = reconcile(s, hist);
     expect(merged).not.toBeNull();
     expect(blocksOf(merged!).map((b) => b.kind)).toEqual(["user", "assistant"]);
+  });
+
+  it("shows a handed-back plan, pending only while the server waits on it", () => {
+    const handback = (seq: number, id: string) =>
+      ev(seq, "native", {
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "conv-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: id,
+            name: "write_file",
+            kind: "edit",
+            status: "in_progress",
+            args: {
+              ArtifactMetadata: { RequestFeedback: true, UserFacing: true },
+              Content: "# Plan\n\n1. Build it",
+            },
+          },
+        },
+      });
+    let s = applyEvents(
+      emptyState(),
+      [ev(1, "user", { text: "Plan it" }), handback(2, "c1")],
+      { agent: "agy", history: false },
+    );
+    const plan = blocksOf(s).find((b) => b.kind === "plan")!;
+    expect(plan.text).toBe("# Plan\n\n1. Build it");
+    expect(blocksOf(s).some((b) => b.kind === "tool")).toBe(false);
+    expect(agyPendingPlan(blocksOf(s), true)).toBe(plan.key);
+    expect(agyPendingPlan(blocksOf(s), false)).toBeUndefined();
+    s = applyEvents(s, [ev(3, "user", { text: "Go" })], {
+      agent: "agy",
+      history: false,
+    });
+    expect(agyPendingPlan(blocksOf(s), true)).toBeUndefined();
   });
 });

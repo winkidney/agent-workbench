@@ -58,6 +58,8 @@ type runtime struct {
 	queue                 []queued
 	queuePaused           bool
 	interrupted           bool
+	// agy: a plan handed back this turn, a goal cancel sent (agy_markers.go).
+	agyPlanHandedBack, agyGoalCancelling bool
 	// Claude: what the CLI advertised on system/init (send-now steering).
 	caps map[string]bool
 	// Claude: steered messages, by uuid, that no turn has answered yet.
@@ -423,15 +425,11 @@ func (m *Manager) send(id, text string, images []string, routine string) error {
 	if err != nil {
 		return err
 	}
-	if objective, ok := agyGoalCommand(text); ok && agent == "agy" && strings.EqualFold(objective, "clear") {
-		// Antigravity has no "/goal clear" (it would take "clear" as a new
-		// goal); its goal lasts one turn, so clearing is the workbench's.
-		m.mu.Lock()
-		if r := m.find(id); r != nil {
-			m.setGoal(r, nil)
+	if agent == "agy" {
+		var sent bool
+		if text, sent = m.agyGoalOutgoing(id, text); !sent {
+			return nil
 		}
-		m.mu.Unlock()
-		return nil
 	}
 	pics, err := m.uploads.Read(images)
 	if err != nil {
@@ -535,9 +533,7 @@ func (m *Manager) send(id, text string, images []string, routine string) error {
 				r.turnRequest = request
 				v = request
 			case "agy":
-				if objective, ok := agyGoalCommand(text); ok && objective != "" {
-					m.setGoal(r, &Goal{Objective: objective, Status: "active", Updated: time.Now().UTC().Format(time.RFC3339)})
-				}
+				m.agyGoalSending(r, text)
 				v = map[string]any{
 					"jsonrpc": "2.0",
 					"id":      "turn:" + token(),

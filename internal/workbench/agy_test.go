@@ -1435,3 +1435,111 @@ func TestAgyPlanWithAutoAllowsCommandsButAsksForEdits(t *testing.T) {
 		t.Fatalf("plan+auto should allow the command itself: asked=%v reply=%q", commandAsked, allowed)
 	}
 }
+
+func TestAgyGoalCancelAndPlanHandback(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var (
+		mu      sync.Mutex
+		prompts []string
+	)
+	update := func(u map[string]any) map[string]any {
+		return map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "conv-c", "update": u}}
+	}
+	m, err := NewManager(store, func(s Session, msg func(map[string]any), exit func(error)) (Process, error) {
+		return &fakeAgyProc{onInput: func(in map[string]any) {
+			id := in["id"]
+			switch str(in["method"]) {
+			case "initialize":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": 1}})
+			case "session/new":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessionId": "conv-c", "modes": map[string]any{"currentModeId": "default"}}})
+			case "session/set_mode", "session/set_config_option":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+			case "session/prompt":
+				text := str(obj(asList(obj(in["params"])["prompt"])[0])["text"])
+				mu.Lock()
+				prompts = append(prompts, text)
+				mu.Unlock()
+				go func() {
+					switch {
+					case strings.Contains(text, "say stop"):
+						msg(update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Stopping. <!-- GOAL_CANCELLED -->"}}))
+					case strings.Contains(text, "plan it"):
+						msg(update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "c1", "name": "write_file", "kind": "edit", "status": "in_progress",
+							"args": map[string]any{"ArtifactMetadata": map[string]any{"RequestFeedback": true}, "Content": "# Plan"}}))
+						msg(update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "Approve?"}}))
+					default:
+						msg(update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "ok"}}))
+					}
+					msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "end_turn"}})
+				}()
+			}
+		}}, nil
+	}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := m.CreateSession("agy", dir, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "agy:conv-c"
+	turn := func(sid, text string) (goal *Goal, planReady bool) {
+		t.Helper()
+		if err := m.Send(sid, text); err != nil {
+			t.Fatalf("Send %q: %v", text, err)
+		}
+		for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			m.mu.Lock()
+			r := m.find(id)
+			if r != nil && !r.turn && r.session.Status == "idle" {
+				if r.goal != nil {
+					g := *r.goal
+					goal = &g
+				}
+				planReady = r.planReady
+				m.mu.Unlock()
+				return goal, planReady
+			}
+			m.mu.Unlock()
+		}
+		t.Fatalf("turn for %q did not end", text)
+		return nil, false
+	}
+	if g, _ := turn(s.ID, "/goal ship it"); g == nil || g.Status != "active" {
+		t.Fatalf("goal after /goal: %+v", g)
+	}
+	// The goal bar's Stop: agy is asked to cancel, and the goal ends with
+	// that turn even if the reply has no marker.
+	if g, _ := turn(id, "/goal clear"); g != nil {
+		t.Fatalf("goal after /goal clear: %+v", g)
+	}
+	if g, _ := turn(id, "/goal again"); g == nil || g.Status != "active" {
+		t.Fatalf("second goal: %+v", g)
+	}
+	if g, _ := turn(id, "say stop"); g != nil {
+		t.Fatalf("GOAL_CANCELLED should end the goal: %+v", g)
+	}
+	mu.Lock()
+	if prompts[1] != agyGoalCancel {
+		t.Fatalf("/goal clear sent %q", prompts[1])
+	}
+	mu.Unlock()
+
+	// Plan mode: a turn that only talks is not a plan waiting for approval;
+	// one that hands a plan back is.
+	if err := m.SetOptions(id, Options{Mode: "plan", Permissions: "auto"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ready := turn(id, "just chat"); ready {
+		t.Fatal("a plan-mode reply without a handed-back plan is not a plan")
+	}
+	if _, ready := turn(id, "plan it"); !ready {
+		t.Fatal("a handed-back plan should wait for a decision")
+	}
+}

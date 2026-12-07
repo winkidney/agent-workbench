@@ -6,6 +6,7 @@ import {
   list,
   record,
   text,
+  type Block,
   type Media,
   type Step,
   type StepStatus,
@@ -13,6 +14,35 @@ import {
   type ToolStatus,
 } from "./model";
 import type { Context, Draft } from "./reducer";
+
+// A plan agy hands back for approval in plan mode: an artifact
+// (implementation_plan.md) written with a request for feedback. agy asks
+// for the decision only in words, so the plan shows as a plan block and the
+// workbench offers the choices (see agyPendingPlan).
+const AGY_PLAN = "agy:plan-handback:";
+
+function planHandback(u: Record<string, unknown>): string {
+  const args = record(u.args);
+  if (record(args.ArtifactMetadata).RequestFeedback !== true) return "";
+  return text(args.Content).trim();
+}
+
+// The plan agy handed back that waits for the user's decision: the latest
+// one, when the server marks the session as waiting on a plan (it does so
+// only when a plan-mode turn that handed one back ended) and no message was
+// sent after it.
+export function agyPendingPlan(
+  blocks: Pick<Block, "key" | "kind">[],
+  waiting: boolean,
+): string | undefined {
+  if (!waiting) return undefined;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i];
+    if (b.kind === "user") return undefined;
+    if (b.kind === "plan" && b.key.startsWith(AGY_PLAN)) return b.key;
+  }
+  return undefined;
+}
 
 function agyStatus(v: unknown, isUpdate: boolean): ToolStatus {
   switch (text(v)) {
@@ -227,6 +257,17 @@ export function applyAgy(
     case "tool_call_update": {
       settleStreaming(d);
       const callId = text(u.toolCallId);
+      const plan = planHandback(u);
+      if (plan) {
+        d.upsert({
+          key: AGY_PLAN + (callId || seqKey),
+          kind: "plan",
+          text: plan,
+        });
+        return;
+      }
+      // Later updates of a handed-back plan (status only) change nothing.
+      if (callId && d.get(AGY_PLAN + callId)) return;
       const key = callId ? "tool:" + callId : "agy:t:" + seqKey;
       const isUpdate = kind === "tool_call_update";
       const existing = d.get(key)?.tool;

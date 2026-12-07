@@ -2015,6 +2015,8 @@ export default function App() {
                   <Timeline
                     key={current.id}
                     state={shownState}
+                    agent={current.agent}
+                    planWaiting={current.attention === "plan"}
                     verbose={verbose}
                     hasMore={transcript.hasMore}
                     loadingEarlier={transcript.loadingEarlier}

@@ -44,6 +44,8 @@ import { hasAnsi, parseAnsi } from "./ansi";
 import { AskCard } from "./AskCard";
 import { PlanPrompt } from "./PlanPrompt";
 import { pendingPlan } from "./plans";
+import { agyPendingPlan } from "./agy";
+import type { Agent } from "./model";
 import {
   askStates,
   claudeQuestions,
@@ -716,12 +718,17 @@ function RowBody(props: RowProps) {
 
 export function Timeline({
   state,
+  agent,
+  planWaiting,
   verbose,
   hasMore,
   loadingEarlier,
   onLoadEarlier,
 }: {
   state: State;
+  agent?: Agent;
+  // The server says the session waits on a plan decision (agy only).
+  planWaiting?: boolean;
   verbose: boolean;
   hasMore: boolean;
   loadingEarlier: boolean;
@@ -737,10 +744,13 @@ export function Timeline({
     () => askStates(state.keys.map((k) => state.blocks.get(k)!)),
     [state],
   );
-  const planKey = useMemo(
-    () => pendingPlan(state.keys.map((k) => state.blocks.get(k)!)),
-    [state],
-  );
+  // Each agent shows a plan that waits for a decision its own way.
+  const planKey = useMemo(() => {
+    const blocks = state.keys.map((k) => state.blocks.get(k)!);
+    return agent === "agy"
+      ? agyPendingPlan(blocks, planWaiting === true)
+      : pendingPlan(blocks);
+  }, [state, agent, planWaiting]);
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const toggle = useCallback(
     (key: string) =>

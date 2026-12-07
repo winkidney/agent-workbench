@@ -355,11 +355,9 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 					failed = true
 				}
 				m.recordAgyTurnUsageLocked(r, obj(res["usage"]))
-				m.agyGoalTurnEnded(r, obj(res["usage"]))
 			}
-			if r.effective.Mode == "plan" && !failed && !r.interrupted && strings.TrimSpace(r.reply) != "" {
-				r.planReady = true
-			}
+			m.agyGoalTurnEnded(r, obj(obj(v["result"])["usage"]))
+			agyPlanTurnEnded(r, failed)
 			r.turn = false
 			r.pending = map[string]any{}
 			r.phase = ""
@@ -412,6 +410,10 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 	if method == "session/update" {
 		update := obj(params["update"])
 		switch str(update["sessionUpdate"]) {
+		case "tool_call", "tool_call_update":
+			if r.turn && agyPlanHandback(update) {
+				r.agyPlanHandedBack = true
+			}
 		case "agent_message_chunk":
 			if r.turn {
 				if txt := str(obj(update["content"])["text"]); txt != "" {
