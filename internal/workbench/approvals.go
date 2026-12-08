@@ -297,10 +297,13 @@ func guardedPath(p string) bool {
 	return false
 }
 
-// resolved is a path as it is on disk, where it exists.
+// resolved is a path as it is on disk, where it (or its folder) exists.
 func resolved(p string) string {
 	if real, err := filepath.EvalSymlinks(p); err == nil {
 		return real
+	}
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+		return filepath.Join(dir, filepath.Base(p))
 	}
 	return filepath.Clean(p)
 }
@@ -433,15 +436,20 @@ func absUnder(p, dir string) string {
 	if p == "" {
 		return filepath.Clean(dir)
 	}
+	// On Windows, \x and /x are on the folder's drive, not in the folder.
+	if !filepath.IsAbs(p) && filepath.VolumeName(p) == "" && (strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`)) {
+		p = filepath.VolumeName(dir) + p
+	}
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(dir, p)
 	}
 	return filepath.Clean(p)
 }
 
-// within: p is dir or below it.
+// within: p is dir or below it, as they are on disk (links, and Windows'
+// short names and case, resolved).
 func within(p, dir string) bool {
-	p, dir = filepath.Clean(p), filepath.Clean(dir)
+	p, dir = resolved(p), resolved(dir)
 	return p == dir || strings.HasPrefix(p, strings.TrimSuffix(dir, string(filepath.Separator))+string(filepath.Separator))
 }
 

@@ -305,7 +305,7 @@ func (m *Manager) assistantAt(cwd string) (Assistant, bool) {
 		return Assistant{}, false
 	}
 	for _, a := range m.Assistants() {
-		if a.Path == cwd {
+		if a.Path == cwd || resolved(a.Path) == resolved(cwd) {
 			return a, true
 		}
 	}

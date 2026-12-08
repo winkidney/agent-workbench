@@ -78,6 +78,8 @@ func bash(cmd string) approvalRequest {
 func TestToolRulesMatchWhereAndWhat(t *testing.T) {
 	asComputer(t, "laptop")
 	repo := t.TempDir()
+	// Paths as a shell takes them (on Windows too, where \ is an escape).
+	slashed := filepath.ToSlash(repo)
 	rules := []ApprovalRule{
 		{ID: "push", Kind: "tool", Tool: "Bash", Command: "git -C * push origin *", Cwd: repo},
 		{ID: "elsewhere", Kind: "tool", Tool: "Bash", Command: "make", Computers: []string{"desktop"}},
@@ -89,10 +91,11 @@ func TestToolRulesMatchWhereAndWhat(t *testing.T) {
 		req        approvalRequest
 		want       string
 	}{
-		{"claude", repo, bash("git -C " + repo + " push origin main"), "push"},
-		{"claude", filepath.Join(repo, "sub"), bash("git -C " + repo + " push origin main"), "push"},
-		{"claude", t.TempDir(), bash("git -C " + repo + " push origin main"), ""},
-		{"claude", repo, approvalRequest{kind: "tool", tool: "Bash", command: "git -C " + repo + " push origin main", cwd: t.TempDir()}, ""},
+		{"claude", repo, bash("git -C " + slashed + " push origin main"), "push"},
+		{"claude", filepath.Join(repo, "sub"), bash("git -C " + slashed + " push origin main"), "push"},
+		{"claude", t.TempDir(), bash("git -C " + slashed + " push origin main"), ""},
+		{"claude", repo, approvalRequest{kind: "tool", tool: "Bash", command: "git -C " + slashed + " push origin main", cwd: t.TempDir()}, ""},
+		{"claude", repo, bash(`git -C ` + repo + `\ push origin main`), ""},
 		{"claude", repo, bash("git push origin main"), ""},
 		{"claude", repo, bash("git -C . push origin main"), ""},
 		{"claude", repo, bash("git push origin main && rm -rf ~"), ""},
@@ -157,7 +160,7 @@ func TestToolRulesMatchWhereAndWhat(t *testing.T) {
 }
 
 func TestPushToAPublicCloneIsNeverAllowed(t *testing.T) {
-	repo := t.TempDir()
+	repo := filepath.ToSlash(t.TempDir())
 	if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
 		t.Skip("git:", string(out))
 	}
@@ -319,7 +322,7 @@ func TestAlwaysAllowAddsTheExactRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rule.Command != `make test` || rule.Cwd != homeShort(work) || !reflect.DeepEqual(rule.Computers, []string{"laptop"}) {
+	if rule.Command != `make test` || rule.Cwd != homeShort(r.session.Cwd) || !reflect.DeepEqual(rule.Computers, []string{"laptop"}) {
 		t.Fatalf("rule: %+v", rule)
 	}
 	rules, err := readApprovalRules(root)
