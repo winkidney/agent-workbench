@@ -547,6 +547,13 @@ export default function App() {
         assistantsChanged();
         return;
       }
+      // A refresh changed an agent's models or settings (AgentControls).
+      if (v.kind === "capabilities") {
+        window.dispatchEvent(
+          new CustomEvent("workbench:capabilities", { detail: v.data }),
+        );
+        return;
+      }
       // A run started a session this list does not have yet.
       if (
         namesUnknownSession(v.kind, v.data, (id) =>

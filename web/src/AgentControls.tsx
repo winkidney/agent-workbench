@@ -19,6 +19,13 @@ import {
 } from "lucide-react";
 import { Button } from "./components/ui/button";
 import {
+  cachedCapabilities,
+  cachedQuota,
+  capabilitiesPath,
+  keepCapabilities,
+  keepQuota,
+} from "./lib/capabilities";
+import {
   defaultLabel,
   findModel,
   modelName,
@@ -138,6 +145,7 @@ export function useAgentControls({
   };
 }) {
   const [meta, setMeta] = useState<Meta>({}),
+    [usage, setUsage] = useState<Record<string, any>>(),
     [data, setData] = useState<Usage>(),
     [options, setOptions] = useState<Options>({}),
     // Which session the capabilities and settings above were loaded for:
@@ -145,26 +153,31 @@ export function useAgentControls({
     // what the previous session (or agent) had.
     [metaFor, setMetaFor] = useState(""),
     [dataFor, setDataFor] = useState(""),
+    [usageFor, setUsageFor] = useState(""),
     [error, setError] = useState(""),
     [saving, setSaving] = useState(false);
   const loading = metaFor !== session.id || dataFor !== session.id;
-  // Reads capabilities with quotas again; and when that last happened.
+  // Reads the quotas again; and when that last happened.
   const reload = useRef<(refresh: boolean) => void>(() => {});
   const lastRead = useRef(0);
   useEffect(() => {
     let cancel = false;
     const id = session.id;
-    setMeta({});
+    // Capabilities known from another session show at once; the read below
+    // (answered from the server's cache) corrects them.
+    const known = cachedCapabilities<Meta>(session.agent, session.cwd);
+    setMeta(known ?? {});
+    setMetaFor(known ? id : "");
+    const quota = cachedQuota(session.agent);
+    setUsage(quota);
+    setUsageFor(quota ? id : "");
     setData(undefined);
     setOptions({});
     setError("");
-    const load = (refresh: boolean) => {
-      if (refresh && document.visibilityState !== "visible") return;
-      lastRead.current = Date.now();
-      request<Meta>(
-        `agents/${session.agent}/capabilities?cwd=${encodeURIComponent(session.cwd)}`,
-      )
+    const capabilities = () =>
+      request<Meta>(capabilitiesPath(session.agent, session.cwd))
         .then((v) => {
+          keepCapabilities(session.agent, session.cwd, v);
           if (!cancel) {
             setMeta(v);
             setMetaFor(id);
@@ -176,6 +189,19 @@ export function useAgentControls({
             setMetaFor(id);
           }
         });
+    void capabilities();
+    const load = (refresh: boolean) => {
+      if (refresh && document.visibilityState !== "visible") return;
+      lastRead.current = Date.now();
+      request<Meta>(`agents/${session.agent}/usage`)
+        .then((v) => {
+          keepQuota(session.agent, v.usage);
+          if (!cancel) {
+            setUsage(v.usage);
+            setUsageFor(id);
+          }
+        })
+        .catch(() => {});
     };
     reload.current = load;
     load(false);
@@ -197,10 +223,11 @@ export function useAgentControls({
       });
     const update = (e: Event) => {
       const v = (e as CustomEvent).detail;
-      if (v.session !== session.id) return;
+      if (v.session !== session.id || !v.data) return;
       setData(v.data);
       // Settings changed elsewhere (a /plan command, another page).
-      if (v.data?.options) setOptions(v.data.options);
+      if (v.data.options) setOptions(v.data.options);
+      setDataFor(id);
     };
     window.addEventListener("workbench:telemetry", update);
     const changed = (e: Event) => {
@@ -212,12 +239,19 @@ export function useAgentControls({
       if ((e as CustomEvent).detail?.agent === session.agent) load(false);
     };
     window.addEventListener("workbench:usage", usageChanged);
+    // A scheduled or manual refresh changed this agent's capabilities.
+    const refreshed = (e: Event) => {
+      if ((e as CustomEvent).detail?.agent === session.agent)
+        void capabilities();
+    };
+    window.addEventListener("workbench:capabilities", refreshed);
     return () => {
       cancel = true;
       clearInterval(timer);
       window.removeEventListener("workbench:telemetry", update);
       window.removeEventListener("workbench:options", changed);
       window.removeEventListener("workbench:usage", usageChanged);
+      window.removeEventListener("workbench:capabilities", refreshed);
     };
   }, [session.id, session.agent, session.cwd]);
   // The context changed on its own: the agent worked and spent quota, so
@@ -265,10 +299,10 @@ export function useAgentControls({
     chosenModel?.supportedEffortLevels ??
     chosenModel?.supportedReasoningEfforts?.map((e) => e.reasoningEffort) ??
     [];
-  const quota = quotaWindows(session.agent, meta.usage);
+  const quota = quotaWindows(session.agent, usage);
   const summaries = quotaSummary(
     session.agent,
-    metaFor === session.id ? meta.usage : undefined,
+    usageFor === session.id ? usage : undefined,
   );
   const select = (label: string, key: keyof Options, items: OptionItem[]) => {
     const override = options[key] ?? "";
@@ -622,33 +656,52 @@ export function NewSessionOptions({
 }) {
   // Capabilities and saved defaults count only for the agent and directory
   // they were loaded for; until then the pills show "Loading…", not the
-  // previous agent's models.
-  const key = agent + "\n" + cwd;
+  // previous agent's models. Ones known from elsewhere on the page count at
+  // once (the agent's models are the same in another directory).
+  const place = cwd || "/tmp";
+  const key = agent + "\n" + place;
   const [loaded, setLoaded] = useState<{ key: string; meta: Meta }>({
     key: "",
     meta: {},
   });
   const [defaultsFor, setDefaultsFor] = useState("");
-  const meta: Meta = loaded.key === key ? loaded.meta : {};
-  const loading = loaded.key !== key || defaultsFor !== agent;
+  const known = cachedCapabilities<Meta>(agent, place);
+  const meta: Meta = loaded.key === key ? loaded.meta : (known ?? {});
+  const loading = (loaded.key !== key && !known) || defaultsFor !== agent;
+  // The directory is typed: wait for a pause before reading for it; a new
+  // agent or the first read goes at once.
+  const typed = useRef("");
+  const [refreshed, setRefreshed] = useState(0);
+  useEffect(() => {
+    const onChange = (e: Event) => {
+      if ((e as CustomEvent).detail?.agent === agent)
+        setRefreshed((n) => n + 1);
+    };
+    window.addEventListener("workbench:capabilities", onChange);
+    return () => window.removeEventListener("workbench:capabilities", onChange);
+  }, [agent]);
   useEffect(() => {
     let cancelled = false;
+    const wait =
+      typed.current.startsWith(agent + "\n") && typed.current !== key ? 600 : 0;
+    typed.current = key;
     const timer = setTimeout(() => {
-      void request<Meta>(
-        `agents/${agent}/capabilities?cwd=${encodeURIComponent(cwd || "/tmp")}`,
-      )
+      void request<Meta>(capabilitiesPath(agent, place))
         .then((v) => {
+          keepCapabilities(agent, place, v);
           if (!cancelled) setLoaded({ key, meta: v });
         })
         .catch(() => {
-          if (!cancelled) setLoaded({ key, meta: {} });
+          if (!cancelled) setLoaded({ key, meta: known ?? {} });
         });
-    }, 600);
+    }, wait);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [agent, cwd, key]);
+    // known follows key; reading again for it would loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agent, place, key, refreshed]);
   useEffect(() => {
     let cancelled = false;
     if (defaultsFrom === null) {

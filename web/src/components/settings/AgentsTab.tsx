@@ -23,15 +23,13 @@ import { DirBrowser } from "../../newsession/DirBrowser";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { CopyValue } from "./AboutTab";
+import { OptionsRefresh } from "./OptionsRefresh";
 
 type Custom = Record<AgentId, { path: boolean; home: boolean }>;
 
 const customOf = (s: AgentsSetup): Custom =>
   Object.fromEntries(
-    AGENT_IDS.map((id) => [
-      id,
-      { path: !!s[id]?.path, home: !!s[id]?.home },
-    ]),
+    AGENT_IDS.map((id) => [id, { path: !!s[id]?.path, home: !!s[id]?.home }]),
   ) as Custom;
 
 // What a draft saves: a field left on Automatic saves nothing.
@@ -140,50 +138,55 @@ export function AgentsTab({
     );
 
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        void save();
-      }}
-    >
-      <p className="subtle agents-intro">
-        Which program runs each agent, and the folder it keeps its settings,
-        login and conversations in. Automatic uses this computer's PATH and the
-        CLI's own default. Changes apply to sessions as they start.
-      </p>
-      {AGENT_IDS.map((id) => (
-        <AgentBlock
-          key={id}
-          id={id}
-          view={view[id]}
-          check={checks[id]}
-          draft={draft[id]}
-          custom={custom[id]}
-          dirty={
-            !sameSetup({ ...setupOf(view), [id]: next![id] }, setupOf(view))
-          }
-          disabled={busy}
-          onDraft={(d) => setDraft({ ...draft, [id]: { ...draft[id], ...d } })}
-          onCustom={(c) =>
-            setCustom({ ...custom, [id]: { ...custom[id], ...c } })
-          }
-          onSignedIn={() => void load()}
-        />
-      ))}
-      {error && (
-        <p role="alert" className="error-text">
-          {error}
+    <>
+      <OptionsRefresh open={open} />
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <p className="subtle agents-intro">
+          Which program runs each agent, and the folder it keeps its settings,
+          login and conversations in. Automatic uses this computer's PATH and
+          the CLI's own default. Changes apply to sessions as they start.
         </p>
-      )}
-      {status && (
-        <p role="status" className="subtle">
-          {status}
-        </p>
-      )}
-      <Button type="submit" className="agents-save" disabled={busy || !dirty}>
-        {busy ? "Saving…" : "Save agent settings"}
-      </Button>
-    </form>
+        {AGENT_IDS.map((id) => (
+          <AgentBlock
+            key={id}
+            id={id}
+            view={view[id]}
+            check={checks[id]}
+            draft={draft[id]}
+            custom={custom[id]}
+            dirty={
+              !sameSetup({ ...setupOf(view), [id]: next![id] }, setupOf(view))
+            }
+            disabled={busy}
+            onDraft={(d) =>
+              setDraft({ ...draft, [id]: { ...draft[id], ...d } })
+            }
+            onCustom={(c) =>
+              setCustom({ ...custom, [id]: { ...custom[id], ...c } })
+            }
+            onSignedIn={() => void load()}
+          />
+        ))}
+        {error && (
+          <p role="alert" className="error-text">
+            {error}
+          </p>
+        )}
+        {status && (
+          <p role="status" className="subtle">
+            {status}
+          </p>
+        )}
+        <Button type="submit" className="agents-save" disabled={busy || !dirty}>
+          {busy ? "Saving…" : "Save agent settings"}
+        </Button>
+      </form>
+    </>
   );
 }
 

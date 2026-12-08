@@ -3048,6 +3048,21 @@ textarea {
 }
 
 /* Settings → Agents. */
+.options-refresh p {
+  margin: 4px 0;
+}
+.options-refresh-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+.options-refresh-row select {
+  width: auto;
+  font-size: 12.5px;
+  padding: 4px 6px;
+}
 .agents-save {
   margin-top: 18px;
 }

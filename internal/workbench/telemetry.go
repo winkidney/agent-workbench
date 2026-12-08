@@ -70,7 +70,9 @@ type metadata struct {
 	TerminalCommands []string `json:"terminalCommands,omitempty"`
 	Updated          string   `json:"updated"`
 	Error            string   `json:"error,omitempty"`
-	at               time.Time
+	// Another place's capabilities, while this one's are read.
+	Stale bool `json:"stale,omitempty"`
+	at    time.Time
 }
 
 func (s *Store) setting(key string, v any) error {
@@ -283,23 +285,11 @@ func (m *Manager) Metadata(agent, cwd string) metadata {
 	return m.readMetadata(agent, cwd, false, false)
 }
 
-func (m *Manager) readMetadata(agent, cwd string, refresh, usageOnly bool) metadata {
-	m.metaMu.Lock()
-	defer m.metaMu.Unlock()
-	key := agent + ":" + cwd
-	if k := m.cacheKey(agent); k != "" {
-		// Models, skills and permissions come from the program and home.
-		key = agent + ":" + k + ":" + cwd
-	}
-	if usageOnly {
-		key += ":usage"
-	}
-	if m.metadata == nil {
-		m.metadata = map[string]metadata{}
-	}
-	if v, ok := m.metadata[key]; ok && !refresh && time.Since(v.at) < time.Minute {
-		return v
-	}
+// probeMetadata asks the agent's CLI what it offers in cwd: models,
+// permissions, modes, defaults, commands and skills, or with usageOnly its
+// quotas. It starts the CLI and may wait on the network (seconds); see
+// readMetadata for when it runs.
+func (m *Manager) probeMetadata(agent, cwd string, usageOnly bool) metadata {
 	result := metadata{Models: []any{}, Permissions: []any{}, Modes: []any{}, at: time.Now(), Updated: time.Now().UTC().Format(time.RFC3339)}
 	run, e := m.cli(agent)
 	if e != nil {
@@ -341,15 +331,16 @@ func (m *Manager) readMetadata(agent, cwd string, refresh, usageOnly bool) metad
 				result.Commands = cmds
 			}
 		}
-		var usageErr error
-		result.Usage, usageErr = probeAgyUsage(ctx, run, cwd)
-		if usageErr != nil {
-			result.UsageError = usageErr.Error()
+		if usageOnly {
+			var usageErr error
+			result.Usage, usageErr = probeAgyUsage(ctx, run, cwd)
+			if usageErr != nil {
+				result.UsageError = usageErr.Error()
+			}
 		}
 		if e != nil {
 			result.Error = e.Error()
 		}
-		m.metadata[key] = result
 		return result
 	}
 	_, call, close, e := probe(run, agent, cwd)
@@ -373,12 +364,13 @@ func (m *Manager) readMetadata(agent, cwd string, refresh, usageOnly bool) metad
 				v, _ = call("collaborationMode/list", map[string]any{})
 				result.Modes, _ = v["data"].([]any)
 			}
-			var usageErr error
-			result.Usage, usageErr = call("account/rateLimits/read", map[string]any{})
-			if usageErr != nil {
-				result.UsageError = usageErr.Error()
-			}
-			if !usageOnly {
+			if usageOnly {
+				var usageErr error
+				result.Usage, usageErr = call("account/rateLimits/read", map[string]any{})
+				if usageErr != nil {
+					result.UsageError = usageErr.Error()
+				}
+			} else {
 				config, _ := call("config/read", map[string]any{"cwd": cwd})
 				result.Defaults = codexDefaults(obj(config["config"]), result.Models)
 				listed, _ := call("skills/list", map[string]any{"cwds": []any{cwd}})
@@ -402,7 +394,7 @@ func (m *Manager) readMetadata(agent, cwd string, refresh, usageOnly bool) metad
 		}
 		result.Modes = []any{map[string]any{"mode": "default", "name": "Execute"}, map[string]any{"mode": "plan", "name": "Plan"}}
 		result.Defaults = claudeSettingsDefaults(m.catalog.ClaudeHome, cwd)
-		if e == nil {
+		if e == nil && usageOnly {
 			var usageErr error
 			result.Usage, usageErr = call("get_usage", map[string]any{})
 			if usageErr != nil {
@@ -428,7 +420,6 @@ func (m *Manager) readMetadata(agent, cwd string, refresh, usageOnly bool) metad
 	if e != nil {
 		result.Error = e.Error()
 	}
-	m.metadata[key] = result
 	return result
 }
 func (m *Manager) rpc(id, method string, params map[string]any) (map[string]any, error) {

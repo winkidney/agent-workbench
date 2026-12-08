@@ -610,6 +610,33 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		http.NotFound(w, r)
+	case path == "options-refresh":
+		// The agents' capabilities: how often they are read again, and a
+		// refresh now (options_refresh.go).
+		switch r.Method {
+		case "GET":
+		case "PUT":
+			var v struct{ IntervalMinutes int }
+			if err := decode(w, r, &v); err != nil {
+				bad(w, err)
+				return
+			}
+			if err := m.SetOptionsRefreshEvery(v.IntervalMinutes); err != nil {
+				bad(w, err)
+				return
+			}
+		case "POST":
+			m.RefreshOptionsNow()
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		st := m.OptionsRefreshState()
+		if r.Method == "POST" {
+			st.Refreshing = true
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, st)
 	case path == "settings" && r.Method == "GET":
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, s.settings(r))
@@ -1616,6 +1643,8 @@ func Run(ctx context.Context, m *Manager, assets fs.FS, addr, code string) error
 	go m.RunRoutines(ctx)
 	// The latest Antigravity conversations open at once (agy_native.go).
 	go m.WarmAgyHistories(ctx, 3)
+	// The agents' capabilities, read again on schedule (options_refresh.go).
+	go m.RunOptionsRefresh(ctx)
 	// Settings may ask to keep this computer awake (keepawake.go).
 	m.ApplyKeepAwake()
 	go func() {

@@ -129,6 +129,12 @@ type Manager struct {
 	resetMu  sync.Mutex
 	metaMu   sync.Mutex
 	metadata map[string]metadata
+	// Probes under way, by key, and the scheduled refresh
+	// (options_refresh.go).
+	metaLoading map[string]chan struct{}
+	optRefresh  optionsRefresh
+	// probeMeta stands in for probeMetadata in tests.
+	probeMeta func(agent, cwd string, usageOnly bool) metadata
 	// Agents' messages are read, changed and written under it.
 	msgMu sync.Mutex
 	// When routines began: agents' messages left before then are recovered.
@@ -191,6 +197,7 @@ func NewManager(store *Store, launch Launch, idle time.Duration) (*Manager, erro
 	m.catalog.startCodex = m.startCodexClient
 	m.catalog.startAgy = m.startAgyClient
 	m.catalog.agyKept = storeAgyHistory{m.store}
+	m.optRefresh.now = make(chan struct{}, 1)
 	m.loadAgents()
 	return m, nil
 }

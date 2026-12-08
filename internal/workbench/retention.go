@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -17,7 +18,8 @@ import (
 // session is next opened (what it needs is in the store).
 const runtimeIdle = 15 * time.Minute
 
-// Capability caches are fresh for a minute; older ones are dropped.
+// Quotas read are fresh for a minute; older ones are dropped. Capabilities
+// stay (options_refresh.go).
 const metadataKeep = 2 * time.Minute
 
 // evictIdle drops runtimes nothing needs, and stale cache entries (m.mu
@@ -51,7 +53,7 @@ func (m *Manager) evictIdle() {
 
 	m.metaMu.Lock()
 	for k, v := range m.metadata {
-		if now.Sub(v.at) > metadataKeep {
+		if strings.HasSuffix(k, ":usage") && now.Sub(v.at) > metadataKeep {
 			delete(m.metadata, k)
 		}
 	}
@@ -90,6 +92,24 @@ func (s *Store) cacheGet(key string, v any) bool {
 		_, _ = s.db.Exec(`UPDATE cache SET used=? WHERE key=?`, nowStamp(), key)
 	}
 	return json.Unmarshal([]byte(raw), v) == nil
+}
+
+// cacheValues are the values of the rows whose key starts with prefix,
+// the latest used first.
+func (s *Store) cacheValues(prefix string) []json.RawMessage {
+	rows, err := s.db.Query(`SELECT value FROM cache WHERE substr(key,1,?)=? ORDER BY used DESC`, len(prefix), prefix)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []json.RawMessage
+	for rows.Next() {
+		var raw string
+		if rows.Scan(&raw) == nil {
+			out = append(out, json.RawMessage(raw))
+		}
+	}
+	return out
 }
 
 func (s *Store) cacheSet(key string, v any) error {

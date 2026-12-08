@@ -24,7 +24,8 @@ func TestIdleRuntimesAndCachesAreDropped(t *testing.T) {
 	keep("asking", &runtime{session: Session{Status: "sleeping", Attention: "question"}})
 	keep("service", &runtime{session: Session{Status: "sleeping"}, previews: map[string]*Preview{"p": {}}})
 	m.mu.Unlock()
-	m.metadata = map[string]metadata{"fresh": {at: time.Now()}, "stale": {at: time.Now().Add(-metadataKeep - time.Second)}}
+	stale := time.Now().Add(-metadataKeep - time.Second)
+	m.metadata = map[string]metadata{"fresh:usage": {at: time.Now()}, "stale:usage": {at: stale}, "capabilities": {at: stale}}
 	m.external = map[string]*externalActivity{"seen": {used: time.Now()}, "gone": {used: old}}
 
 	m.evictIdle()
@@ -37,7 +38,8 @@ func TestIdleRuntimesAndCachesAreDropped(t *testing.T) {
 	if len(left) != 5 || m.sessions["asleep"] != nil {
 		t.Fatalf("runtimes left %v", left)
 	}
-	if _, ok := m.metadata["stale"]; ok || len(m.metadata) != 1 {
+	// Quotas age out; capabilities stay (refreshed on schedule).
+	if _, ok := m.metadata["stale:usage"]; ok || len(m.metadata) != 2 {
 		t.Fatalf("metadata %v", m.metadata)
 	}
 	if _, ok := m.external["gone"]; ok || len(m.external) != 1 {
