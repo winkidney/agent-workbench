@@ -481,6 +481,31 @@ func (m *Manager) sendAnswer(id, from, answer, status string) (AgentMessage, err
 	if err != nil {
 		return v, err
 	}
+	// An answer to a question sent back to this session (ADR 0040): it
+	// answers the waiting question, not a new turn of the asker's.
+	if f, ok := m.forwarded.take(id); ok {
+		replyStatus := "delivered"
+		switch {
+		case f.done:
+			// Answered on the screen meanwhile: kept, nothing to do.
+		case status != "answered":
+			// The asking session could not answer (its turn failed, the
+			// workbench restarted): the question waits for the user.
+			m.emit(f.r.session.ID, "notice", map[string]any{"text": "The session that asked could not answer; the question waits for you.", "tone": "warn"})
+			replyStatus = "undeliverable"
+		default:
+			if err := m.answerForwarded(f, answer); err != nil {
+				replyStatus = "undeliverable"
+			}
+		}
+		return m.updateMessage(id, func(x *AgentMessage) {
+			x.Status, x.Reply, x.ReplyStatus, x.ReplyTo = status, answer, replyStatus, x.From
+			x.Answered = time.Now().UTC().Format(time.RFC3339Nano)
+			if x.ToSession == "" {
+				x.ToSession = from
+			}
+		})
+	}
 	// Who answers, as it was asked (an assistant's name, or a session's
 	// title then); the session's own title may be the message itself.
 	label := strings.ReplaceAll(strings.ReplaceAll(v.ToLabel, "]", ")"), "\n", " ")

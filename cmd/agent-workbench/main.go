@@ -48,6 +48,8 @@ Commands:
   session     session new: an assistant starts a session the user asked for
   moss        moss export --to REPO: copy your Moss's definition into an
               agent-workbench checkout, for review and a commit there
+  approvals   log: approvals given by rules or by hand; suggest: rules to
+              propose from what was approved by hand again and again
 
 Flags:
   --data-dir PATH      private state directory
@@ -101,6 +103,9 @@ func run() error {
 	}
 	if action == "moss" {
 		return mossCommand(args)
+	}
+	if action == "approvals" {
+		return approvalsCommand(args)
 	}
 	var c config
 	flags := flag.NewFlagSet(action, flag.ContinueOnError)

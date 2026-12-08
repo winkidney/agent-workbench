@@ -2079,13 +2079,16 @@ export default function App() {
                       ) => {
                         await act("reply", {
                           id,
-                          decision,
+                          decision:
+                            decision === "allowStanding" ? "allow" : decision,
+                          standing: decision === "allowStanding",
                           message,
                           answers,
                           mode,
                           annotations,
                         });
                       }}
+                      canStand
                     />
                   ))}
                 </div>

@@ -27,7 +27,10 @@ import { ElicitationForm } from "./ElicitationForm";
 import { parseElicitation, type Elicitation } from "./elicitation";
 import { claudeAnswers, codexAnswers } from "./answers";
 
-export type Decision = "allow" | "allowAlways" | "deny" | "cancel";
+// allowStanding: approve, and add the exact rule to the standing approvals
+// (ADR 0040).
+export type Decision =
+  "allow" | "allowAlways" | "allowStanding" | "deny" | "cancel";
 // The permission mode an approved Claude plan continues in.
 export type PlanMode = "auto" | "acceptEdits" | "default";
 
@@ -175,7 +178,10 @@ export function parseRequest(
     const always = opts.some((o) => text(o.kind) === "allow_always");
     const rawInput = record(tc.rawInput ?? tc.args);
     const input: Record<string, unknown> = { ...rawInput };
-    if (typeof rawInput.CommandLine === "string" && input.command === undefined) {
+    if (
+      typeof rawInput.CommandLine === "string" &&
+      input.command === undefined
+    ) {
       input.command = rawInput.CommandLine;
     }
     if (typeof rawInput.Path === "string" && input.file_path === undefined) {
@@ -448,12 +454,15 @@ export function ApprovalCard({
   lookup,
   reply,
   onInterrupt,
+  canStand = false,
 }: {
   event: WorkbenchEvent;
   agent: Agent;
   lookup: (id: string) => Block | undefined;
   reply: Reply;
   onInterrupt: () => void;
+  // The workbench may add a standing approval from this card.
+  canStand?: boolean;
 }) {
   const id = text(event.data.id);
   const parsed = useMemo(
@@ -494,6 +503,8 @@ export function ApprovalCard({
     }
   };
 
+  const standing =
+    canStand && parsed.kind === "tool" && event.data.standing === true;
   const plan = planChoices(event.data.planResume === "auto");
   const planModes = plan.modes;
   const toolOptions =
@@ -510,6 +521,14 @@ export function ApprovalCard({
             ...(parsed.kind === "tool" && parsed.always
               ? [{ label: "Yes, and don't ask again this session" }]
               : []),
+            ...(standing
+              ? [
+                  {
+                    label: "Yes, and always allow this",
+                    hint: "adds this exact request to your standing approvals",
+                  },
+                ]
+              : []),
             { label: "No", hint: "tell the agent what to do instead" },
           ];
   const denyIndex = toolOptions.length - 1;
@@ -524,6 +543,7 @@ export function ApprovalCard({
     }
     if (parsed.kind === "plan")
       return void send("allow", undefined, undefined, planModes[i]);
+    if (standing && i === denyIndex - 1) return void send("allowStanding");
     void send(i === 0 ? "allow" : "allowAlways");
   };
 

@@ -24,7 +24,7 @@ Decisions that shape how the workbench behaves, why, and what they cost. Each re
 | [0018](0018-keep-the-computer-awake.md) | Two switches keep the computer awake while the workbench runs | accepted |
 | [0019](0019-assistants-start-sessions-on-request.md) | An assistant starts a separate session when the user asks for one | accepted |
 | [0020](0020-assistants-ask-through-the-client.md) | Assistants ask the user through the client's question tool, one step at a time | accepted; amends 0015 |
-| [0021](0021-outside-content-waits-and-background-runs-stay-in-their-folder.md) | Outside content waits for the user's approval, and background runs change only their own files | accepted; amends 0009 and 0011; decision 1 amended by 0023 and 0027 |
+| [0021](0021-outside-content-waits-and-background-runs-stay-in-their-folder.md) | Outside content waits for the user's approval, and background runs change only their own files | accepted; amends 0009 and 0011; decision 1 amended by 0023 and 0027; amended by 0040 |
 | [0022](0022-moss-keeps-the-repository-committed.md) | Moss has the assistants commit their changes each evening | accepted; amends 0016; extended by 0036 |
 | [0023](0023-the-preview-is-read-before-approve.md) | The preview shows on the assistant's page, and Approve waits for it | accepted; amends 0021; decision 2 amended by 0026 |
 | [0024](0024-side-chat-shares-the-right-panel.md) | The side chat shares the right panel with the Outputs | accepted; amends 0003 |
@@ -35,7 +35,7 @@ Decisions that shape how the workbench behaves, why, and what they cost. Each re
 | [0029](0029-routine-replies-are-reports.md) | A routine's reply is a report, shown until seen | accepted |
 | [0030](0030-assistant-icons.md) | An icon for each assistant, with its agent as a badge | accepted; amends 0015 |
 | [0031](0031-assistants-install-from-catalogs.md) | Assistants install from catalogs; an assistant's definition and its owner's data are apart | accepted; amends 0010, 0013 and 0015; extends 0016 |
-| [0032](0032-agents-ask-and-reply.md) | Agents ask and answer each other; "%" sends a message elsewhere | accepted; supersedes part of 0019; amends 0012 |
+| [0032](0032-agents-ask-and-reply.md) | Agents ask and answer each other; "%" sends a message elsewhere | accepted; supersedes part of 0019; amends 0012; amended by 0040 |
 | [0033](0033-forks-and-sessions-held-elsewhere.md) | Forks run in their own engine; a session held elsewhere can be ended there | accepted |
 | [0034](0034-addresses-for-sessions-and-assistants.md) | Sessions and assistants have their own address | accepted |
 | [0035](0035-snippets-in-the-composer.md) | Snippets: "/s" inserts one, "/snippets" edits them | accepted |
@@ -43,3 +43,4 @@ Decisions that shape how the workbench behaves, why, and what they cost. Each re
 | [0037](0037-several-computers-and-global-rules.md) | One repository on several computers, and the user's global agent rules | accepted; amends 0016 and 0036 |
 | [0038](0038-private-words-stay-out-of-public-repositories.md) | The user's private words stay out of public repositories | accepted; extends 0016 and 0031 |
 | [0039](0039-cards-are-english-with-translations.md) | Assistant cards are English with optional translations; set up starts in the user's language | accepted; amends 0014 and 0015 |
+| [0040](0040-standing-approvals.md) | Standing approvals the user wrote; questions go back to the session that asked | accepted; amends 0021 and 0032 |

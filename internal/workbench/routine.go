@@ -969,6 +969,9 @@ func (m *Manager) carryOut(v Routine, run RoutineRun) {
 		case strings.TrimSpace(out) == "":
 			m.endRun(run, "skipped", "nothing printed, so nothing was sent", false)
 			return
+		case v.Approve && m.routineAutoApproved(v, out):
+			// A standing approval, and the command said so (ADR 0040).
+			out = withoutAutoApprove(out)
 		case v.Approve:
 			// Nothing reaches an agent until the user approves (ApproveRun).
 			run.Status, run.Notify = "waiting", true

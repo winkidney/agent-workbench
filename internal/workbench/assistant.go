@@ -56,6 +56,9 @@ type AssistantFile struct {
 	// Its sessions' model, effort, mode and permissions, by agent (ADR 0017).
 	Options  map[string]AgentOptions `toml:"options"`
 	Routines []FileRoutine           `toml:"routines"`
+	// What it runs that sends, posts or pays: never allowed by a standing
+	// approval (ADR 0040).
+	Outward []string `toml:"outward"`
 	// Its card in other languages, by language (ADR 0039): the fields
 	// above are English, and stay where a translation leaves one out.
 	Translations map[string]CardText `toml:"translations"`
@@ -1185,6 +1188,11 @@ func (m *Manager) commitAll(root, message string) {
 func (m *Manager) commitPaths(root, message string, paths []string, dropped ...string) {
 	m.as.bg.Lock()
 	defer m.as.bg.Unlock()
+	m.commitPathsLocked(root, message, paths, dropped...)
+}
+
+// commitPathsLocked is commitPaths with m.as.bg held.
+func (m *Manager) commitPathsLocked(root, message string, paths []string, dropped ...string) {
 	drop, err := refreshManaged(root)
 	drop = append(drop, dropped...)
 	if err != nil {

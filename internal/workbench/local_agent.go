@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -294,6 +295,28 @@ func (s *Server) localAgentAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, map[string]any{"ok": true})
+	case rest == "approvals/log" && r.Method == "GET":
+		days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+		if days <= 0 {
+			days = 7
+		}
+		list, err := m.ApprovalLogSince(days)
+		if err != nil {
+			bad(w, err)
+			return
+		}
+		writeJSON(w, list)
+	case rest == "approvals/suggest" && r.Method == "GET":
+		list, err := m.SuggestApprovalRules()
+		if err != nil {
+			bad(w, err)
+			return
+		}
+		text := ""
+		for _, rule := range list {
+			text += ruleText(rule)
+		}
+		writeJSON(w, map[string]any{"rules": list, "toml": text})
 	case rest == "assistants" && r.Method == "POST":
 		var v struct{ Name, Dir, Agent, Sessions string }
 		if err := decode(w, r, &v); err != nil {

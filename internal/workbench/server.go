@@ -1283,6 +1283,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 				Annotations map[string]any
 				// The permission mode an approved Claude plan continues in.
 				Mode string
+				// "Always allow this": a standing approval first (ADR 0040).
+				Standing bool
 			}
 			err = decode(w, r, &v)
 			if err == nil {
@@ -1292,7 +1294,12 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 						v.Decision = "allow"
 					}
 				}
-				err = m.ReplyWithNotes(id, v.ID, v.Decision, v.Message, v.Answers, v.Annotations, v.Mode)
+				if v.Standing && (v.Decision == "allow" || v.Decision == "allowAlways") {
+					_, err = m.AddStandingRule(id, v.ID)
+				}
+				if err == nil {
+					err = m.ReplyWithNotes(id, v.ID, v.Decision, v.Message, v.Answers, v.Annotations, v.Mode)
+				}
 			}
 		default:
 			http.NotFound(w, r)

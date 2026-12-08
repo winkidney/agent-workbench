@@ -122,6 +122,8 @@ type runtime struct {
 type Manager struct {
 	// Terminal tabs (terminal.go), made on first use.
 	terms terminals
+	// Questions sent back to the session that asked (approvals.go).
+	forwarded forwardedQuestions
 	// closing: the workbench is shutting down (Shutdown); engines it stops
 	// then are asleep, not failed.
 	sides    map[string]*sideRuntime
@@ -875,6 +877,7 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 			r.pending[key] = v
 			m.emit(r.session.ID, "approval", m.approvalData(r, key, v))
 			m.status(r, "waiting")
+			m.afterPending(r, key, v)
 		}
 		switch method {
 		case "thread/settings/updated":
@@ -964,6 +967,7 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 			r.pending[key] = v
 			m.emit(r.session.ID, "approval", m.approvalData(r, key, v))
 			m.status(r, "waiting")
+			m.afterPending(r, key, v)
 		case "control_cancel_request":
 			delete(r.pending, str(v["request_id"]))
 			m.emit(r.session.ID, "approval_cancelled", map[string]any{"id": v["request_id"]})
@@ -1052,6 +1056,7 @@ func (m *Manager) childRecord(r *runtime, child string, v map[string]any) {
 		r.pending[key] = v
 		m.emit(r.session.ID, "approval", m.approvalData(r, key, v))
 		m.status(r, "waiting")
+		m.afterPending(r, key, v)
 		return
 	}
 	switch method {
@@ -1086,6 +1091,7 @@ func (m *Manager) requestResolved(r *runtime, params map[string]any) {
 	key := fmt.Sprint(params["requestId"])
 	if _, ok := r.pending[key]; ok {
 		delete(r.pending, key)
+		m.forwarded.dropFor(r, key)
 		m.emit(r.session.ID, "approval_resolved", map[string]any{"id": key})
 		if len(r.pending) == 0 && r.turn {
 			m.status(r, "running")
@@ -1120,6 +1126,25 @@ func (m *Manager) ReplyWithNotes(id, key, decision, message string, answers, ann
 	defer m.mu.Unlock()
 	r := m.find(id)
 	if r == nil || r.proc == nil {
+		return errors.New("session is not active")
+	}
+	v := r.pending[key]
+	if err := m.replyLocked(r, key, decision, message, answers, annotations, mode); err != nil {
+		return err
+	}
+	// The user's own approvals are kept: Moss proposes rules from those
+	// they repeat (ADR 0040).
+	if req, _ := v.(map[string]any); req != nil && (decision == "allow" || decision == "allowAlways") {
+		if d := describeRequest(r.session.Agent, req); d.kind == "tool" {
+			m.store.logApproval(ApprovalLog{Session: r.session.ID, Kind: "tool", Tool: d.tool, Detail: requestSummary(d), Cwd: r.session.Cwd})
+		}
+	}
+	return nil
+}
+
+// replyLocked answers a waiting request of r (m.mu held).
+func (m *Manager) replyLocked(r *runtime, key, decision, message string, answers, annotations map[string]any, mode string) error {
+	if r.proc == nil {
 		return errors.New("session is not active")
 	}
 	v, ok := r.pending[key]
@@ -1235,6 +1260,7 @@ func (m *Manager) ReplyWithNotes(id, key, decision, message string, answers, ann
 		return err
 	}
 	delete(r.pending, key)
+	m.forwarded.dropFor(r, key)
 	r.session.Attention = attentionOf(r)
 	if leavesPlan {
 		m.leavePlan(r, mode)
@@ -1265,6 +1291,10 @@ func (m *Manager) approvalData(r *runtime, key string, v any) map[string]any {
 	req := obj(obj(v)["request"])
 	if r.session.Agent == "claude" && str(req["tool_name"]) == "ExitPlanMode" && m.planModeBefore(r) == "auto" {
 		data["planResume"] = "auto"
+	}
+	// "Always allow this" (ADR 0040).
+	if (r.session.Agent == "claude" || r.session.Agent == "codex") && m.assistantsRoot() != "" && standingOffer(r.session.Agent, r.session.Cwd, v) {
+		data["standing"] = true
 	}
 	return data
 }
