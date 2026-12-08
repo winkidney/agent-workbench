@@ -319,6 +319,10 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 				return
 			}
 			r.effective = agySessionOptions(res)
+			// A new agy process (a start, or a wake from sleep) has only
+			// what it reports: options applied to the last one are sent
+			// again where they differ (agySyncOptions).
+			r.applied = r.effective
 			oldID := r.session.ID
 			r.session.NativeID = sid
 			r.session.ID = nativeKey(r.session.Agent, sid)
@@ -359,7 +363,13 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 			m.agyGoalTurnEnded(r, obj(obj(v["result"])["usage"]))
 			agyPlanTurnEnded(r, failed)
 			r.turn = false
-			r.pending = map[string]any{}
+			// The prompt's own requests end with it; a teamwork subagent's
+			// (another ACP session) still waits for an answer.
+			for key, req := range r.pending {
+				if sid := str(obj(obj(req)["params"])["sessionId"]); sid == "" || sid == r.session.NativeID {
+					delete(r.pending, key)
+				}
+			}
 			r.phase = ""
 			r.detail, r.detailKind = "", ""
 			if !r.began.IsZero() {
@@ -372,7 +382,7 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 				}
 			}
 			m.saveAgyTelemetryLocked(r)
-			m.status(r, "idle")
+			m.status(r, restingStatus(r))
 			m.turnEnded(r, failed)
 			return
 		}

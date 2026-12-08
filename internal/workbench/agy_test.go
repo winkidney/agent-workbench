@@ -1561,3 +1561,75 @@ func TestAgyGoalCancelAndPlanHandback(t *testing.T) {
 		t.Fatal("a handed-back plan should wait for a decision")
 	}
 }
+
+// A teamwork subagent's request outlives the main prompt: it still waits for
+// an answer, and the engine is not put to sleep under it.
+func TestAgySubagentRequestOutlivesTheTurn(t *testing.T) {
+	m, _ := fixture(t)
+	s, err := m.Create("agy", t.TempDir(), "Team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	r := m.sessions[s.ID]
+	gen := r.generation
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "init", "result": map[string]any{"protocolVersion": 1}})
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "session", "result": map[string]any{"sessionId": "main-2"}})
+	sid := "agy:main-2"
+	m.mu.Lock()
+	r.turn = true
+	m.mu.Unlock()
+	ask := func(id, session string) {
+		m.receive(sid, gen, map[string]any{
+			"jsonrpc": "2.0", "id": id, "method": "session/request_permission",
+			"params": map[string]any{
+				"sessionId": session,
+				"toolCall":  map[string]any{"toolCallId": "tc-" + id, "kind": "execute"},
+				"options":   []any{map[string]any{"optionId": "allow_once", "kind": "allow_once"}},
+			},
+		})
+	}
+	ask("main-perm", "main-2")
+	ask("sub-perm", "subagent-3")
+	m.receive(sid, gen, map[string]any{"jsonrpc": "2.0", "id": "turn:1", "result": map[string]any{"stopReason": "end_turn"}})
+	m.mu.Lock()
+	_, mainLeft := r.pending["main-perm"]
+	_, subLeft := r.pending["sub-perm"]
+	status := r.session.Status
+	m.mu.Unlock()
+	if mainLeft || !subLeft || status != "waiting" {
+		t.Fatalf("after the turn: main=%v sub=%v status=%s", mainLeft, subLeft, status)
+	}
+	if !sweptAwake(m, r, time.Hour) {
+		t.Fatal("a waiting subagent request should keep the engine awake")
+	}
+}
+
+// A woken agy engine starts from what the new process reports, so options
+// applied to the last process (Plan mode, say) are sent again.
+func TestAgyWakeForgetsOptionsAppliedToTheLastProcess(t *testing.T) {
+	m, _ := fixture(t)
+	s, err := m.Create("agy", t.TempDir(), "Wake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(s.ID); err != nil {
+		t.Fatal(err)
+	}
+	r := m.sessions[s.ID]
+	m.mu.Lock()
+	r.applied = Options{Mode: "plan", Permissions: "manual"}
+	m.mu.Unlock()
+	gen := r.generation
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "init", "result": map[string]any{"protocolVersion": 1}})
+	m.receive(s.ID, gen, map[string]any{"jsonrpc": "2.0", "id": "session", "result": map[string]any{
+		"sessionId": "main-3", "modes": map[string]any{"currentModeId": "default"}}})
+	m.mu.Lock()
+	applied := r.applied
+	m.mu.Unlock()
+	if agyModeID(applied) == "plan" {
+		t.Fatalf("applied still holds the last process's mode: %+v", applied)
+	}
+}
