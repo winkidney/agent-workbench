@@ -23,7 +23,7 @@ Ask only what you cannot tell from the conversation:
 
 ## 2. Propose it and get approval
 
-Before creating anything, show the plan in a few lines: name and folder, agent, topics, a one-line description, what it can do (capabilities) and a few requests to try (examples), the procedure's steps, the scripts it needs, its routines (schedule and message; say plainly if a routine runs a command, and whether outside content goes to a background run), the secrets the user will save, and the steps that need approval. Then ask:
+Before creating anything, show the plan in a few lines: name and folder, agent, topics, a one-line description, what it can do (capabilities) and a few requests to try (examples) (in `assistant.toml` in English, with a `[translations."<language>"]` table in the user's language when it is 简体中文 or 繁體中文), the procedure's steps, the scripts it needs, its routines (schedule and message; say plainly if a routine runs a command, and whether outside content goes to a background run), the secrets the user will save, and the steps that need approval. Then ask:
 
 - Claude: AskUserQuestion with the options Approve, Change and Reject.
 - Codex: end your turn with a line that starts `Needs your approval:`.

@@ -34,7 +34,7 @@ For a while the plan was to ship built-in assistants: code review, release watch
 
    Only Moss (`memory = "wiki"`) edits the wiki. An assistant owns its folder and does not change another's.
 4. **Language and welcome.**
-   - Setup asks for a language: English, 简体中文 or 繁體中文, default 简体中文. It is kept in the `assistants` setting and named by a rule line in the root `AGENTS.md`. Settings changes both.
+   - Setup asks for a language: English, 简体中文 or 繁體中文, default 简体中文 (since ADR 0039: the browser's or computer's language). It is kept in the `assistants` setting and named by a rule line in the root `AGENTS.md`. Settings changes both.
    - When setup makes Moss, the workbench sends it a `[Workbench: Welcome]` turn to write in that language. The turn covers Moss's skills, example phrases, the quick starts, the three ways to make a routine, new assistants with a few ideas, the assistants already in the repository, and Settings.
    - Settings can send the welcome again. Transcripts label these messages "Workbench · Welcome" and "Workbench · Set up".
 5. **Creating a routine quickly.** A clock button in the sidebar header and Moss's "Schedule a routine" quick start open the routine dialog aimed at Moss.

@@ -7,6 +7,7 @@ import { api } from "../lib/api";
 import {
   assistantsChanged,
   LANGUAGES,
+  browserLanguage,
   MAIN_NAME,
   type Language,
 } from "../lib/assistants";
@@ -29,7 +30,7 @@ export function SetUpDialog({
   const [name, setName] = useState(MAIN_NAME);
   const [agent, setAgent] = useState<Agent>(defaultAgent || "claude");
   const [root, setRoot] = useState("~/assistants");
-  const [language, setLanguage] = useState<Language>("zh-Hans");
+  const [language, setLanguage] = useState<Language>(browserLanguage);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const shown = name.trim() || MAIN_NAME;

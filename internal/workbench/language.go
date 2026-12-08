@@ -18,18 +18,71 @@ var languageNames = map[string]string{
 	"zh-Hant": "Traditional Chinese (繁體中文)",
 }
 
-const defaultLanguage = "zh-Hans"
+// legacyLanguage: assistants set up before the language was saved were
+// written to in Simplified Chinese, and stay so.
+const legacyLanguage = "zh-Hans"
 
 func validLanguage(lang string) bool { _, ok := languageNames[lang]; return ok }
 
-// language is the language set up chose; zh-Hans until one is chosen.
+// localeLanguage maps a browser or system locale ("zh-TW", "zh_CN.UTF-8",
+// "en-US") to a language: Chinese by its script or region, anything else
+// English.
+func localeLanguage(locale string) string {
+	l := strings.ToLower(strings.ReplaceAll(locale, "_", "-"))
+	if i := strings.IndexAny(l, ".@"); i >= 0 {
+		l = l[:i]
+	}
+	switch {
+	case l != "zh" && !strings.HasPrefix(l, "zh-"):
+		return "en"
+	case strings.Contains(l, "hant"), strings.HasPrefix(l, "zh-tw"), strings.HasPrefix(l, "zh-hk"), strings.HasPrefix(l, "zh-mo"):
+		return "zh-Hant"
+	}
+	return "zh-Hans"
+}
+
+// systemLanguage is the language of this computer's locale, for a set up
+// that names none (the page passes the browser's): the first of the
+// variables set, as gettext reads them; C and POSIX are English.
+func systemLanguage() string {
+	if v := os.Getenv("LANGUAGE"); v != "" {
+		return localeLanguage(strings.Split(v, ":")[0])
+	}
+	for _, k := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		if v := os.Getenv(k); v != "" {
+			return localeLanguage(v)
+		}
+	}
+	return "en"
+}
+
+// rulesLanguage is the language the repository's rules name (its root
+// AGENTS.md), "" when they name none.
+func rulesLanguage(root string) string {
+	data, err := os.ReadFile(filepath.Join(root, "AGENTS.md"))
+	if err != nil {
+		return ""
+	}
+	line := languageRule.FindString(lf(string(data)))
+	for lang := range languageNames {
+		if line != "" && strings.TrimSpace(line) == languageLine(lang) {
+			return lang
+		}
+	}
+	return ""
+}
+
+// language is the language set up chose; before set up, the computer's.
 func (m *Manager) language() string {
 	var v assistantsSetting
 	m.store.readSetting("assistants", &v)
 	if validLanguage(v.Language) {
 		return v.Language
 	}
-	return defaultLanguage
+	if v.Root != "" {
+		return legacyLanguage
+	}
+	return systemLanguage()
 }
 
 // languageLine is the root AGENTS.md rule naming the language.
@@ -51,6 +104,8 @@ func (m *Manager) SetLanguage(lang string) error {
 	if err := m.store.setting("assistants", v); err != nil {
 		return err
 	}
+	// Cards are shown in the language (ADR 0039).
+	m.assistantsChanged()
 	if v.Root == "" {
 		return nil
 	}

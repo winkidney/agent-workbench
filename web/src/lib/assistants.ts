@@ -168,6 +168,19 @@ export const LANGUAGES: [Language, string][] = [
   ["zh-Hant", "繁體中文"],
 ];
 
+// The language a browser's locale suggests for setting up (ADR 0014):
+// Chinese by its script or region, anything else English.
+export function localeLanguage(locale: string): Language {
+  const l = locale.toLowerCase().replace(/_/g, "-");
+  if (l !== "zh" && !l.startsWith("zh-")) return "en";
+  return /hant|^zh-(tw|hk|mo)/.test(l) ? "zh-Hant" : "zh-Hans";
+}
+
+export const browserLanguage = (): Language =>
+  localeLanguage(
+    typeof navigator === "undefined" ? "" : navigator.language || "",
+  );
+
 export type SyncState = {
   remote?: string;
   // Commits not on the remote yet; -1 before the first push.

@@ -14,6 +14,7 @@ import {
   browseCatalog,
   folderFor,
   LANGUAGES,
+  browserLanguage,
   MAIN_NAME,
   openAssistantSettings,
   openSessionLater,
@@ -284,7 +285,7 @@ export function AssistantsTab({
           </div>
         </section>
       )}
-      <LanguageSection value={value.language ?? "zh-Hans"} />
+      <LanguageSection value={value.language ?? browserLanguage()} />
       <BackupSection root={value.root} sync={value.sync} />
       {changes.length > 0 && (
         <SettingsDisclosure

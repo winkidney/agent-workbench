@@ -4,6 +4,7 @@ import {
   changeText,
   folderFor,
   latestFor,
+  localeLanguage,
   MAIN_NAME,
   MAIN_STARTERS,
   groupRoutines,
@@ -146,5 +147,23 @@ describe("routines by assistant", () => {
       ["Mail", ["1", "3"]],
       ["gone", ["5"]],
     ]);
+  });
+});
+
+describe("localeLanguage", () => {
+  it("picks Chinese by script or region, English otherwise", () => {
+    const cases: [string, string][] = [
+      ["zh-CN", "zh-Hans"],
+      ["zh", "zh-Hans"],
+      ["zh-SG", "zh-Hans"],
+      ["zh-TW", "zh-Hant"],
+      ["zh-HK", "zh-Hant"],
+      ["zh-Hant-CN", "zh-Hant"],
+      ["en-US", "en"],
+      ["ja", "en"],
+      ["", "en"],
+    ];
+    for (const [locale, want] of cases)
+      expect(localeLanguage(locale)).toBe(want);
   });
 });

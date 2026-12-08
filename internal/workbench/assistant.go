@@ -56,6 +56,76 @@ type AssistantFile struct {
 	// Its sessions' model, effort, mode and permissions, by agent (ADR 0017).
 	Options  map[string]AgentOptions `toml:"options"`
 	Routines []FileRoutine           `toml:"routines"`
+	// Its card in other languages, by language (ADR 0039): the fields
+	// above are English, and stay where a translation leaves one out.
+	Translations map[string]CardText `toml:"translations"`
+}
+
+// CardText is an assistant's card in another language.
+type CardText struct {
+	Name         string   `toml:"name"`
+	Description  string   `toml:"description"`
+	Capabilities []string `toml:"capabilities"`
+	Examples     []string `toml:"examples"`
+}
+
+// translate lays the card in lang over the English one; what the
+// translation leaves out or empty stays English.
+func (f *AssistantFile) translate(lang string) {
+	t, ok := f.Translations[lang]
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(t.Name) != "" {
+		f.Name = t.Name
+	}
+	if t.Description != "" {
+		f.Description = t.Description
+	}
+	if len(t.Capabilities) > 0 {
+		f.Capabilities = t.Capabilities
+	}
+	if len(t.Examples) > 0 {
+		f.Examples = t.Examples
+	}
+}
+
+// checkTranslations: only the languages set up offers besides English,
+// each field as the English one's limits.
+func (f AssistantFile) checkTranslations() error {
+	for l, t := range f.Translations {
+		if !validLanguage(l) || l == "en" {
+			return fmt.Errorf("translations: %q is not zh-Hans or zh-Hant", l)
+		}
+		if t.Name != "" && strings.TrimSpace(t.Name) == "" {
+			return fmt.Errorf("translations.%s.name is blank", l)
+		}
+		if err := oneLine("translations."+l+".name", t.Name); err != nil {
+			return err
+		}
+		if err := checkCard("translations."+l+".", t.Description, map[string][]string{"capabilities": t.Capabilities, "examples": t.Examples}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkCard: what a card shows fits on it (ADR 0015).
+func checkCard(prefix string, description string, lists map[string][]string) error {
+	if err := oneLine(prefix+"description", description); err != nil {
+		return err
+	}
+	for key, list := range lists {
+		if len(list) > metaItems {
+			return fmt.Errorf("%s%s: at most %d", prefix, key, metaItems)
+		}
+		for _, item := range list {
+			if err := oneLine(prefix+key, item); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // FileRoutine is a routine an assistant.toml lists; it runs in or sends to
@@ -304,6 +374,12 @@ func tomlStrings(list []string) string {
 }
 
 func readAssistant(path string) (AssistantFile, error) {
+	return readAssistantIn(path, "")
+}
+
+// readAssistantIn reads one assistant.toml with its card in lang, where it
+// has one; the owner's settings still win.
+func readAssistantIn(path, lang string) (AssistantFile, error) {
 	var f AssistantFile
 	md, err := toml.DecodeFile(path, &f)
 	if err != nil {
@@ -312,6 +388,14 @@ func readAssistant(path string) (AssistantFile, error) {
 	if extra := md.Undecoded(); len(extra) > 0 {
 		return f, fmt.Errorf("unknown setting %q", extra[0].String())
 	}
+	// The author's card is checked in every language, whatever is shown.
+	if err := checkCard("", f.Description, map[string][]string{"capabilities": f.Capabilities, "examples": f.Examples}); err != nil {
+		return f, err
+	}
+	if err := f.checkTranslations(); err != nil {
+		return f, err
+	}
+	f.translate(lang)
 	// The owner's settings beside it take precedence (defs.go).
 	settings, err := readSettings(filepath.Dir(path))
 	if err != nil {
@@ -344,21 +428,11 @@ func readAssistant(path string) (AssistantFile, error) {
 	if f.Memory != "state" && f.Memory != "wiki" {
 		return f, errors.New(`memory: "state" or "wiki"`)
 	}
-	if err := oneLine("description", f.Description); err != nil {
-		return f, err
-	}
 	if err := checkIcon(f.Icon); err != nil {
 		return f, err
 	}
-	for key, list := range map[string][]string{"capabilities": f.Capabilities, "examples": f.Examples, "requires": f.Requires} {
-		if len(list) > metaItems {
-			return f, fmt.Errorf("%s: at most %d", key, metaItems)
-		}
-		for _, item := range list {
-			if err := oneLine(key, item); err != nil {
-				return f, err
-			}
-		}
+	if err := checkCard("", f.Description, map[string][]string{"capabilities": f.Capabilities, "examples": f.Examples, "requires": f.Requires}); err != nil {
+		return f, err
 	}
 	if err := checkAgentOptions(f.Options); err != nil {
 		return f, err
@@ -500,12 +574,13 @@ func (m *Manager) Assistants() []Assistant {
 	if root != "" {
 		files = assistantFiles(root)
 	}
+	lang := m.language()
 
 	list := []Assistant{}
 	for _, p := range files {
 		dir := filepath.Dir(p)
 		a := Assistant{Dir: filepath.Base(dir), Path: dir}
-		f, err := readAssistant(p)
+		f, err := readAssistantIn(p, lang)
 		a.Enabled = true
 		if err != nil {
 			a.Name, a.Error = a.Dir, err.Error()
@@ -927,10 +1002,21 @@ func (m *Manager) SetUpAssistants(root, agent, name string) error {
 }
 
 // setUp sets assistants up and reports whether it made the personal
-// assistant (which then gets a welcome, welcome.go). lang "" is zh-Hans.
+// assistant (which then gets a welcome, welcome.go). lang "" keeps the
+// language already chosen: saved here, or named by the repository's rules
+// (a clone), else this computer's (ADR 0039).
 func (m *Manager) setUp(root, agent, name, lang string) (bool, error) {
 	if lang == "" {
-		lang = defaultLanguage
+		var v assistantsSetting
+		m.store.readSetting("assistants", &v)
+		switch {
+		case validLanguage(v.Language):
+			lang = v.Language
+		case strings.TrimSpace(root) != "" && rulesLanguage(expandHome(root)) != "":
+			lang = rulesLanguage(expandHome(root))
+		default:
+			lang = m.language()
+		}
 	}
 	if !validLanguage(lang) {
 		return false, errors.New("language: en, zh-Hans or zh-Hant")
@@ -1350,9 +1436,14 @@ func (m *Manager) PatchAssistant(dir string, p AssistantPatch) (Assistant, error
 	// An assistant from a catalog keeps its author's assistant.toml: what
 	// its card says becomes the owner's, in settings.toml (defs.go).
 	lock, _ := readLock(m.assistantsRoot())
-	_, fromCatalog := lock.Assistants[dir]
+	_, toSettings := lock.Assistants[dir]
+	// A card with translations is changed in settings.toml, over every
+	// language: the author's English and translations stay.
+	if len(a.file.Translations) > 0 {
+		toSettings = true
+	}
 	if p.Description != nil && *p.Description != a.Description {
-		if fromCatalog {
+		if toSettings {
 			settings.Description = strings.TrimSpace(*p.Description)
 		} else {
 			text = setOrInsert(text, "description", strconv.Quote(strings.TrimSpace(*p.Description)))
@@ -1372,7 +1463,7 @@ func (m *Manager) PatchAssistant(dir string, p AssistantPatch) (Assistant, error
 				clean = append(clean, item)
 			}
 		}
-		if fromCatalog {
+		if toSettings {
 			*map[string]*[]string{"capabilities": &settings.Capabilities, "examples": &settings.Examples, "requires": &settings.Requires}[f.key] = clean
 		} else {
 			text = setOrInsert(text, f.key, tomlStrings(clean))

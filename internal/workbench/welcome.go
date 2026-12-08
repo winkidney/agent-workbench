@@ -128,7 +128,7 @@ func mossMeta(lang string) assistantMeta {
 	if m, ok := mossMetas[lang]; ok {
 		return m
 	}
-	return mossMetas[defaultLanguage]
+	return mossMetas["en"]
 }
 
 // upgradeMossCard puts the current card in Moss's assistant.toml when it

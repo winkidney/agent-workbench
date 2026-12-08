@@ -183,6 +183,7 @@ func (m *Manager) CatalogEntries(url string) ([]CatalogEntry, error) {
 			installed[e.Path] = d
 		}
 	}
+	lang := m.language()
 	var list []CatalogEntry
 	for _, name := range strings.Split(out, "\x00") {
 		if name == "" || strings.HasPrefix(name, ".") {
@@ -195,6 +196,9 @@ func (m *Manager) CatalogEntries(url string) ([]CatalogEntry, error) {
 		var f AssistantFile
 		if _, err := toml.Decode(string(data), &f); err != nil || f.Name == "" {
 			continue
+		}
+		if f.checkTranslations() == nil {
+			f.translate(lang)
 		}
 		settings, _ := gitBytes(dir, "show", commit+":"+name+"/.claude/settings.json")
 		denies := bytes.Contains(settings, []byte(`"deny"`))
