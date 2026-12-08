@@ -97,6 +97,19 @@ func TestGlobalRulesGrowWhileTheBlockFollowsVersions(t *testing.T) {
 	if changed, _ := updateGlobalRules(root); changed {
 		t.Fatal("an up-to-date file was written again")
 	}
+	// Checked out on Windows ("\r\n"): the same lines, not written.
+	os.WriteFile(path, []byte(strings.ReplaceAll(want, "\n", "\r\n")), 0o644)
+	if changed, _ := updateGlobalRules(root); changed {
+		t.Fatal("a file with Windows line ends was written again")
+	}
+	// An old block in such a file comes back with its line ends.
+	os.WriteFile(path, []byte(strings.ReplaceAll(mine, "\n", "\r\n")), 0o644)
+	if changed, _ := updateGlobalRules(root); !changed {
+		t.Fatal("an old block with Windows line ends was not updated")
+	}
+	if b, _ := os.ReadFile(path); string(b) != strings.ReplaceAll(want, "\n", "\r\n") {
+		t.Fatalf("mixed line ends:\n%q", b)
+	}
 	// The user removed the block: left alone.
 	os.WriteFile(path, []byte("# Only mine\n"), 0o644)
 	if changed, _ := updateGlobalRules(root); changed {

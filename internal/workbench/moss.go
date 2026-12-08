@@ -176,10 +176,11 @@ func copyGlobalRules(root, home string) error {
 			continue
 		}
 		j := i + e + len(globalCopyEnd)
-		block := globalCopyStart + "\n" + strings.TrimRight(string(rules), "\n") + "\n" + globalCopyEnd
-		if text[i:j] == block {
+		block := globalCopyStart + "\n" + strings.TrimRight(lf(string(rules)), "\n") + "\n" + globalCopyEnd
+		if lf(text[i:j]) == block {
 			continue
 		}
+		block = endsLike(text, block)
 		// Write through a link: the file it points to is the agents' own.
 		if real, err := filepath.EvalSymlinks(path); err == nil {
 			path = real
@@ -202,6 +203,18 @@ const (
 	globalBlockStart = "<!-- agent-workbench:begin"
 	globalBlockEnd   = "<!-- agent-workbench:end -->"
 )
+
+// lf is text with Windows line ends as "\n": a file git checked out on
+// Windows has "\r\n" and the same lines.
+func lf(text string) string { return strings.ReplaceAll(text, "\r\n", "\n") }
+
+// endsLike writes block with the line ends text uses.
+func endsLike(text, block string) string {
+	if strings.Contains(text, "\r\n") {
+		return strings.ReplaceAll(lf(block), "\n", "\r\n")
+	}
+	return lf(block)
+}
 
 // globalBlock finds the workbench's block in text: its start and end.
 func globalBlock(text string) (int, int, bool) {
@@ -234,10 +247,10 @@ func updateGlobalRules(root string) (bool, error) {
 	text := string(have)
 	i, j, ok := globalBlock(text)
 	si, sj, _ := globalBlock(seed)
-	if !ok || text[i:j] == seed[si:sj] {
+	if !ok || lf(text[i:j]) == lf(seed[si:sj]) {
 		return false, nil
 	}
-	return true, writeAtomic(dest, []byte(text[:i]+seed[si:sj]+text[j:]))
+	return true, writeAtomic(dest, []byte(text[:i]+endsLike(text, seed[si:sj])+text[j:]))
 }
 
 // exportGlobalBlock copies the block of the user's global rules into the
@@ -260,10 +273,10 @@ func exportGlobalBlock(root, base string) (bool, error) {
 		return false, err
 	}
 	si, sj, ok := globalBlock(string(seed))
-	if !ok || string(seed[si:sj]) == string(have[i:j]) {
+	if !ok || lf(string(seed[si:sj])) == lf(string(have[i:j])) {
 		return false, nil
 	}
-	out := string(seed[:si]) + string(have[i:j]) + string(seed[sj:])
+	out := string(seed[:si]) + endsLike(string(seed), string(have[i:j])) + string(seed[sj:])
 	return true, os.WriteFile(dest, []byte(out), 0o644)
 }
 
