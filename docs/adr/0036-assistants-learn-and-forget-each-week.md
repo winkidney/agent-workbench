@@ -1,11 +1,11 @@
 # ADR 0036: Assistants learn with approval and forget what is stale, once a week
 
 - Date: 2026-12-08
-- Status: accepted; amends 0016 (Moss's definition also carries `memory_report.py`) and 0022 (a second weekly routine of Moss's reads every assistant's folder)
+- Status: accepted; amends 0016 (Moss's definition also carries `memory_report.py`) and 0022 (a second weekly routine of Moss's reads every assistant's folder); amended by 0037 (it runs on every computer)
 
 ## Context
 
-Every session of every assistant starts by reading its `state/handoff.md` and `state/loops.md`, and often the wiki's `index.md`. Nothing kept them small. In the author's own repository Moss's handoff had grown to 14 KB of finished work, `index.md` lines carried dated progress, wiki pages were sorted by date with states a newer one had replaced, and code-reviewer's list of done reviews only grew. Each session paid for this in context, and old states read as current facts.
+Every session of every assistant starts by reading its `state/handoff.md` and `state/loops.md`, and often the wiki's `index.md`. Nothing kept them small. After a few weeks of use a handoff can hold many kilobytes of finished work, `index.md` lines carry dated progress, wiki pages are sorted by date with states a newer one replaced, and lists of done items only grow. Each session pays for this in context, and old states read as current facts.
 
 Assistants also did not learn. A correction or a preference the user repeated was kept only if the user asked for a rule, and an assistant that changed its own procedure from what it read (mail, web pages, other agents' messages) could be steered by injected text without the user noticing.
 

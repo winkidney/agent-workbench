@@ -19,7 +19,7 @@ Decisions that shape how the workbench behaves, why, and what they cost. Each re
 | [0013](0013-assistants-set-up-on-first-use.md) | Assistants are set up on first use; each picks its agent; Moss makes new ones | accepted; amends 0010 |
 | [0014](0014-moss-welcomes-one-template.md) | Moss welcomes the user; assistants come from one template and are backed up to GitHub | accepted |
 | [0015](0015-an-assistant-explains-itself.md) | An assistant explains itself: metadata, a home card, its own settings | accepted; decision 5 amended by 0020 |
-| [0016](0016-moss-ships-and-comes-back.md) | Moss ships with Agent Workbench and comes back from the user's repository | accepted; definition extended by 0022 and 0036 |
+| [0016](0016-moss-ships-and-comes-back.md) | Moss ships with Agent Workbench and comes back from the user's repository | accepted; definition extended by 0022, 0036 and 0037 |
 | [0017](0017-assistants-choose-their-session-settings.md) | Assistants choose their sessions' model, effort, mode and permissions | accepted |
 | [0018](0018-keep-the-computer-awake.md) | Two switches keep the computer awake while the workbench runs | accepted |
 | [0019](0019-assistants-start-sessions-on-request.md) | An assistant starts a separate session when the user asks for one | accepted |
@@ -39,4 +39,6 @@ Decisions that shape how the workbench behaves, why, and what they cost. Each re
 | [0033](0033-forks-and-sessions-held-elsewhere.md) | Forks run in their own engine; a session held elsewhere can be ended there | accepted |
 | [0034](0034-addresses-for-sessions-and-assistants.md) | Sessions and assistants have their own address | accepted |
 | [0035](0035-snippets-in-the-composer.md) | Snippets: "/s" inserts one, "/snippets" edits them | accepted |
-| [0036](0036-assistants-learn-and-forget-each-week.md) | Assistants learn with approval and forget what is stale, once a week | accepted; amends 0016 and 0022 |
+| [0036](0036-assistants-learn-and-forget-each-week.md) | Assistants learn with approval and forget what is stale, once a week | accepted; amends 0016 and 0022; amended by 0037 |
+| [0037](0037-several-computers-and-global-rules.md) | One repository on several computers, and the user's global agent rules | accepted; amends 0016 and 0036 |
+| [0038](0038-private-words-stay-out-of-public-repositories.md) | The user's private words stay out of public repositories | accepted; extends 0016 and 0031 |

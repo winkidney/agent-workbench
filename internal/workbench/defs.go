@@ -87,6 +87,7 @@ type RoutineSetting struct {
 	Background     *bool    `toml:"background,omitempty"`
 	Approve        *bool    `toml:"approve,omitempty"`
 	Preview        string   `toml:"preview,omitempty"`
+	Computers      []string `toml:"computers,omitempty"`
 }
 
 func (r RoutineSetting) when() bool {
@@ -134,6 +135,9 @@ func (r RoutineSetting) lay(f *FileRoutine) {
 	}
 	if r.Enabled != nil {
 		f.Enabled = r.Enabled
+	}
+	if r.Computers != nil {
+		f.Computers = r.Computers
 	}
 }
 
@@ -266,6 +270,7 @@ func writeAssistantSettings(dir string, s AssistantSettings) error {
 		boolean("background", r.Background)
 		boolean("approve", r.Approve)
 		str("preview", r.Preview)
+		list("computers", r.Computers)
 	}
 	return os.WriteFile(path, []byte(b.String()), 0o644)
 }

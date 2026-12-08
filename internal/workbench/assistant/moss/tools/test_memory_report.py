@@ -43,7 +43,7 @@ def issues(lines):
 
 def test_tidy_repo_reports_only_review_and_total(tmp_path):
     repo = make_repo(tmp_path / "repo")
-    lines = memory_report.report(repo, TODAY)
+    lines = memory_report.report(repo, TODAY, home=tmp_path)
     assert issues(lines) == []
     assert lines[-1].startswith("read-every-session ")
     assert "review shared/wiki/a.md" in lines[0]
@@ -56,7 +56,7 @@ def test_budgets(tmp_path):
     (repo / "mail" / "state" / "small.md").write_text("x" * 3000)
     (repo / "shared" / "wiki" / "big.md").write_text("x" * 9000)
     (repo / "shared" / "wiki" / "snippets.md").write_text("x" * 9000)
-    assert issues(memory_report.report(repo, TODAY)) == [
+    assert issues(memory_report.report(repo, TODAY, home=tmp_path)) == [
         "over mail/state/inbox.md 9000 (budget 8192)",
         "over main/state/handoff.md 3000 (budget 2048)",
         "over shared/wiki/big.md 9000 (budget 8192)",
@@ -74,7 +74,7 @@ def test_overdue_proposals_and_dated_index(tmp_path):
     (repo / "shared" / "wiki" / "index.md").write_text(
         "# Index\n\n- [a.md](a.md) — a, used 2026-12-02\n"
     )
-    assert issues(memory_report.report(repo, TODAY)) == [
+    assert issues(memory_report.report(repo, TODAY, home=tmp_path)) == [
         "overdue mail 1",
         "proposals mail 1",
         "index-dated 1",
@@ -87,7 +87,7 @@ def test_review_lists_pages_unchanged_longest(tmp_path):
         (repo / "shared" / "wiki" / f"{name}.md").write_text(name)
     run(repo, "add", "-A")
     run(repo, "commit", "-q", "-m", "more", "--date", "2026-12-01T00:00:00")
-    reviews = [l.split()[1] for l in memory_report.report(repo, TODAY) if l.startswith("review ")]
+    reviews = [l.split()[1] for l in memory_report.report(repo, TODAY, home=tmp_path) if l.startswith("review ")]
     assert len(reviews) == 3
     assert "shared/wiki/index.md" not in reviews
 
@@ -97,4 +97,18 @@ def test_reads_nothing_outside_state_and_wiki(tmp_path):
     (repo / "main" / "log.md").write_text("x" * 50000)
     (repo / "main" / "raw").mkdir()
     (repo / "main" / "raw" / "big.md").write_text("x" * 50000)
-    assert issues(memory_report.report(repo, TODAY)) == []
+    assert issues(memory_report.report(repo, TODAY, home=tmp_path)) == []
+
+
+def test_work_memory_over_budget(tmp_path):
+    repo = make_repo(tmp_path / "repo")
+    mem = tmp_path / ".claude" / "projects" / "-work-a" / "memory"
+    mem.mkdir(parents=True)
+    (mem / "MEMORY.md").write_text("- x\n")
+    (mem / "big.md").write_text("x" * 9000)
+    small = tmp_path / ".claude" / "projects" / "-work-b" / "memory"
+    small.mkdir(parents=True)
+    (small / "a.md").write_text("x" * 100)
+    assert issues(memory_report.report(repo, TODAY, home=tmp_path)) == [
+        f"work-memory {mem} 2 9004",
+    ]

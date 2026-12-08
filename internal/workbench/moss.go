@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -27,12 +29,16 @@ var mossFiles = map[string]string{
 	"main/tools/test_repo_sync.py":             "moss/tools/test_repo_sync.py",
 	"main/tools/memory_report.py":              "moss/tools/memory_report.py",
 	"main/tools/test_memory_report.py":         "moss/tools/test_memory_report.py",
+	"main/tools/work_digest.py":                "moss/tools/work_digest.py",
+	"main/tools/test_work_digest.py":           "moss/tools/test_work_digest.py",
 	"AGENTS.md":                                "root/AGENTS.md",
 	".agents/skills/create-assistant/SKILL.md": "root/skills/create-assistant/SKILL.md",
 	".agents/skills/help/SKILL.md":             "root/skills/help/SKILL.md",
 	".agents/skills/start-session/SKILL.md":    "root/skills/start-session/SKILL.md",
 	"shared/tools/secret.py":                   "root/tools/secret.py",
 	"shared/tools/test_secret.py":              "root/tools/test_secret.py",
+	"shared/tools/private_check.py":            "root/tools/private_check.py",
+	"shared/tools/test_private_check.py":       "root/tools/test_private_check.py",
 }
 
 func mossFile(src string) []byte {
@@ -124,7 +130,141 @@ func (m *Manager) updateMoss(root string) (bool, error) {
 		st.Shipped[p] = digest(next)
 		wrote = true
 	}
+	if changed, err := updateGlobalRules(root); err != nil {
+		return wrote, err
+	} else if changed {
+		wrote = true
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		_ = copyGlobalRules(root, home)
+	}
 	return wrote, m.store.setting("moss", st)
+}
+
+// The global rules reach every agent session as a copy in the agents'
+// own global file (ADR 0037): ~/.agents/AGENTS.md (which Codex's may link
+// to), between these markers, refreshed from the repository at each start
+// and reload. A copy, not a link: other programs that write that file
+// change only their own part, never the repository; and Codex reads no
+// imports. Only a file that has the markers gets the copy (Moss adds them
+// after asking), so a home folder is never changed unasked.
+const (
+	globalCopyStart = "<!-- assistants:global-rules:begin (copied from ~/assistants/shared/agents/AGENTS.md by Agent Workbench; edit that file) -->"
+	globalCopyEnd   = "<!-- assistants:global-rules:end -->"
+)
+
+var globalCopyTargets = []string{".agents/AGENTS.md"}
+
+func copyGlobalRules(root, home string) error {
+	rules, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(globalRules)))
+	if err != nil {
+		return nil
+	}
+	for _, t := range globalCopyTargets {
+		path := filepath.Join(home, filepath.FromSlash(t))
+		have, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		text := string(have)
+		i := strings.Index(text, "<!-- assistants:global-rules:begin")
+		if i < 0 {
+			continue
+		}
+		e := strings.Index(text[i:], globalCopyEnd)
+		if e < 0 {
+			continue
+		}
+		j := i + e + len(globalCopyEnd)
+		block := globalCopyStart + "\n" + strings.TrimRight(string(rules), "\n") + "\n" + globalCopyEnd
+		if text[i:j] == block {
+			continue
+		}
+		// Write through a link: the file it points to is the agents' own.
+		if real, err := filepath.EvalSymlinks(path); err == nil {
+			path = real
+		}
+		if err := writeAtomic(path, []byte(text[:i]+block+text[j:])); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// The user's global agent rules (ADR 0037): every agent session on every
+// computer reads them once ~/.agents/AGENTS.md links here. The file is the
+// user's and grows with them; only the block between the markers is the
+// workbench's, replaced by each version. A file without the block (the
+// user removed it) is left alone.
+const (
+	globalRules      = "shared/agents/AGENTS.md"
+	globalRulesSrc   = "root/global-agents.md"
+	globalBlockStart = "<!-- agent-workbench:begin"
+	globalBlockEnd   = "<!-- agent-workbench:end -->"
+)
+
+// globalBlock finds the workbench's block in text: its start and end.
+func globalBlock(text string) (int, int, bool) {
+	i := strings.Index(text, globalBlockStart)
+	if i < 0 {
+		return 0, 0, false
+	}
+	j := strings.Index(text[i:], globalBlockEnd)
+	if j < 0 {
+		return 0, 0, false
+	}
+	return i, i + j + len(globalBlockEnd), true
+}
+
+// updateGlobalRules writes the starting file when there is none, and
+// otherwise brings only the workbench's block up to this version.
+func updateGlobalRules(root string) (bool, error) {
+	dest := filepath.Join(root, filepath.FromSlash(globalRules))
+	seed := string(mossFile(globalRulesSrc))
+	have, err := os.ReadFile(dest)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return false, err
+		}
+		return true, writeAtomic(dest, []byte(seed))
+	}
+	if err != nil {
+		return false, err
+	}
+	text := string(have)
+	i, j, ok := globalBlock(text)
+	si, sj, _ := globalBlock(seed)
+	if !ok || text[i:j] == seed[si:sj] {
+		return false, nil
+	}
+	return true, writeAtomic(dest, []byte(text[:i]+seed[si:sj]+text[j:]))
+}
+
+// exportGlobalBlock copies the block of the user's global rules into the
+// starting file of a checkout; the user's own rules stay home.
+func exportGlobalBlock(root, base string) (bool, error) {
+	have, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(globalRules)))
+	if err != nil {
+		return false, nil
+	}
+	i, j, ok := globalBlock(string(have))
+	if !ok {
+		return false, nil
+	}
+	dest := filepath.Join(base, filepath.FromSlash(globalRulesSrc))
+	seed, err := os.ReadFile(dest)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil // a checkout from before global rules
+	}
+	if err != nil {
+		return false, err
+	}
+	si, sj, ok := globalBlock(string(seed))
+	if !ok || string(seed[si:sj]) == string(have[i:j]) {
+		return false, nil
+	}
+	out := string(seed[:si]) + string(have[i:j]) + string(seed[sj:])
+	return true, os.WriteFile(dest, []byte(out), 0o644)
 }
 
 // ResolveMoss answers the offer of a newer Moss: take replaces the user's
@@ -174,6 +314,7 @@ func ExportMoss(root, repo string) ([]string, error) {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
+	private := privateWords(root)
 	var changed []string
 	for _, p := range paths {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(p)))
@@ -189,6 +330,9 @@ func ExportMoss(root, repo string) ([]string, error) {
 				return changed, fmt.Errorf("%s looks like it holds a credential; nothing more was copied", p)
 			}
 		}
+		if w := private.find(text); w != "" {
+			return changed, fmt.Errorf("%s has %q, one of the user's private words (shared/private-terms.txt); move it to their own files; nothing more was copied", p, w)
+		}
 		dest := filepath.Join(base, filepath.FromSlash(mossFiles[p]))
 		if old, err := os.ReadFile(dest); err == nil && string(old) == text {
 			continue
@@ -198,5 +342,85 @@ func ExportMoss(root, repo string) ([]string, error) {
 		}
 		changed = append(changed, filepath.ToSlash(filepath.Join("internal/workbench/assistant", mossFiles[p])))
 	}
+	if ok, err := exportGlobalBlock(root, base); err != nil {
+		return changed, err
+	} else if ok {
+		changed = append(changed, "internal/workbench/assistant/"+globalRulesSrc)
+	}
 	return changed, nil
+}
+
+// The user's private words (ADR 0038): what is theirs and must not go into
+// a definition that Agent Workbench or a catalog publishes. Their list,
+// shared/private-terms.txt (one per line, # starts a comment), and by
+// themselves the computers' names (shared/machines/), the home folder and
+// the repository's git e-mail. shared/tools/private_check.py reads the same
+// list as a git pre-push hook in public clones.
+type privateList struct{ re *regexp.Regexp }
+
+const privateTermsFile = "shared/private-terms.txt"
+
+func privateWords(root string) privateList {
+	var words []string
+	if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(privateTermsFile))); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			if i := strings.IndexByte(line, '#'); i >= 0 {
+				line = line[:i]
+			}
+			if w := strings.TrimSpace(line); w != "" {
+				words = append(words, w)
+			}
+		}
+	}
+	if pages, err := filepath.Glob(filepath.Join(root, "shared", "machines", "*.md")); err == nil {
+		for _, p := range pages {
+			words = append(words, strings.TrimSuffix(filepath.Base(p), ".md"))
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" && home != "/" {
+		words = append(words, strings.TrimRight(home, "/")+"/")
+	}
+	if out, err := exec.Command("git", "-C", root, "config", "user.email").Output(); err == nil {
+		if e := strings.TrimSpace(string(out)); e != "" {
+			words = append(words, e)
+		}
+	}
+	return privateList{re: privatePattern(words)}
+}
+
+// privatePattern matches any word without case: whole words where it
+// starts or ends with a Latin letter or digit, anywhere for other scripts.
+func privatePattern(words []string) *regexp.Regexp {
+	latin := func(c byte) bool {
+		return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	var parts []string
+	for _, w := range words {
+		p := "(" + regexp.QuoteMeta(w) + ")"
+		if latin(w[0]) {
+			p = `(?:^|[^A-Za-z0-9_])` + p
+		}
+		if latin(w[len(w)-1]) {
+			p += `(?:$|[^A-Za-z0-9_])`
+		}
+		parts = append(parts, p)
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return regexp.MustCompile(`(?im)` + strings.Join(parts, "|"))
+}
+
+// find returns the private word text holds, "" when none.
+func (l privateList) find(text string) string {
+	if l.re == nil {
+		return ""
+	}
+	m := l.re.FindStringSubmatch(text)
+	for i := 1; i < len(m); i++ {
+		if m[i] != "" {
+			return m[i]
+		}
+	}
+	return ""
 }

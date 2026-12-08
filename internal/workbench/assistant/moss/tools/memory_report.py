@@ -13,6 +13,8 @@ Output, one line each:
   proposals <folder> <n>                 rule proposals waiting for the user
   index-dated <n>                        lines in the wiki index carrying a date
   review <page> <YYYY-MM-DD>             wiki pages unchanged the longest (rotating review)
+  work-memory <dir> <files> <bytes>      a CLI memory folder on this computer that grew
+                                         (a file over 8 KB, or 16 KB in all): propose a cleanup
   read-every-session <bytes>             handoff + loops of every assistant, and the wiki index
 """
 
@@ -61,7 +63,18 @@ def last_changed(root: Path, page: Path) -> str:
     return out or "0000-00-00"
 
 
-def report(root: Path = ROOT, today: date | None = None) -> list[str]:
+def work_memory(home: Path) -> list[str]:
+    """Claude Code's per-project memory on this computer (not in any repository)."""
+    lines = []
+    for mem in sorted((home / ".claude" / "projects").glob("*/memory")):
+        files = [f for f in mem.glob("*.md") if f.is_file()]
+        sizes = [f.stat().st_size for f in files]
+        if sizes and (max(sizes) > FILE_BUDGET or sum(sizes) > 2 * FILE_BUDGET):
+            lines.append(f"work-memory {mem} {len(files)} {sum(sizes)}")
+    return lines
+
+
+def report(root: Path = ROOT, today: date | None = None, home: Path | None = None) -> list[str]:
     today_s = (today or date.today()).isoformat()
     lines: list[str] = []
     read_every_session = 0
@@ -107,6 +120,7 @@ def report(root: Path = ROOT, today: date | None = None) -> list[str]:
         for p in sorted(pages, key=lambda p: (changed[p], str(p)))[:REVIEW_PAGES]:
             lines.append(f"review {p.relative_to(root)} {changed[p]}")
 
+    lines += work_memory(home or Path.home())
     lines.append(f"read-every-session {read_every_session}")
     return lines
 

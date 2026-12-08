@@ -78,6 +78,38 @@ type FileRoutine struct {
 	Approve bool   `toml:"approve"`
 	Preview string `toml:"preview"`
 	Enabled *bool  `toml:"enabled"`
+	// The computers (host names) it runs on; none: every computer that
+	// runs this repository (ADR 0037).
+	Computers []string `toml:"computers"`
+}
+
+// hostname names this computer for routines' `computers`; a variable so
+// tests can be another computer.
+var hostname = os.Hostname
+
+// runsHere reports whether a routine limited to computers runs on this
+// one. Names compare without case and without a domain part.
+func runsHere(computers []string) bool {
+	if len(computers) == 0 {
+		return true
+	}
+	h, err := hostname()
+	if err != nil {
+		return true
+	}
+	short := func(n string) string {
+		n = strings.ToLower(strings.TrimSpace(n))
+		if i := strings.IndexByte(n, '.'); i > 0 {
+			n = n[:i]
+		}
+		return n
+	}
+	for _, c := range computers {
+		if short(c) == short(h) {
+			return true
+		}
+	}
+	return false
 }
 
 // Assistant is an assistant as the page sees it.
@@ -560,6 +592,10 @@ func (m *Manager) syncFileRoutines(list []Assistant) {
 			continue
 		}
 		for _, f := range a.file.Routines {
+			if !runsHere(f.Computers) {
+				// Another computer runs it; one stored here goes below.
+				continue
+			}
 			v := fileRoutine(a, f)
 			keep[v.ID] = true
 			prev, had := old[v.ID]
