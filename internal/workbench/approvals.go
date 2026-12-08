@@ -280,11 +280,7 @@ var guardedNames = map[string]bool{"approvals.toml": true, "assistant.toml": tru
 var guardedDirs = map[string]bool{".git": true, ".claude": true, ".codex": true}
 
 func guardedPath(p string) bool {
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		p = real
-	} else if dir, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
-		p = filepath.Join(dir, filepath.Base(p))
-	}
+	p = resolved(p)
 	slashed := filepath.ToSlash(p)
 	if guardedNames[filepath.Base(p)] || strings.HasSuffix(slashed, "/git/config") {
 		return true
@@ -297,15 +293,22 @@ func guardedPath(p string) bool {
 	return false
 }
 
-// resolved is a path as it is on disk, where it (or its folder) exists.
+// resolved is a path as it is on disk: its nearest folder that exists,
+// resolved, and the rest as written.
 func resolved(p string) string {
-	if real, err := filepath.EvalSymlinks(p); err == nil {
-		return real
+	p = filepath.Clean(p)
+	rest := ""
+	for {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(real, rest)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return filepath.Join(p, rest)
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+		p = parent
 	}
-	if dir, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
-		return filepath.Join(dir, filepath.Base(p))
-	}
-	return filepath.Clean(p)
 }
 
 // wordPaths: what a word may name as a path: itself, what follows "=" (an
