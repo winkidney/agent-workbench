@@ -1,7 +1,7 @@
 # ADR 0022: Moss has the assistants commit their changes each evening
 
 - Date: 2026-11-23
-- Status: accepted; amends 0016 (Moss's definition also carries its tools)
+- Status: accepted; amends 0016 (Moss's definition also carries its tools); 0036 adds a weekly routine beside it
 
 ## Context
 

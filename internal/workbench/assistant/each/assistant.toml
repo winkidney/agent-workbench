@@ -46,11 +46,12 @@ name = "Daily check"
 daily = "08:30"
 message = "Check state/loops.md: what is due today or overdue, and what needs me. Keep it short."
 
+# Every assistant's memory and the wiki, once a week (AGENTS.md, Weekly tidy).
 [[routines]]
-name = "Weekly wiki check"
+name = "Weekly tidy"
 daily = "10:00"
 days = ["sun"]
-message = "Check ../shared/wiki as AGENTS.md says under Lint, fix what you can, and ask me about the rest."
+message = "Weekly tidy, as AGENTS.md says under Weekly tidy: the wiki, every assistant's state, and the proposals waiting for me."
 
 # Prints nothing when every folder is committed and in step with origin, so
 # most evenings nobody is woken (AGENTS.md, Repository sync).

@@ -25,6 +25,8 @@ var mossFiles = map[string]string{
 	"main/AGENTS.md":                           "moss/AGENTS.md",
 	"main/tools/repo_sync.py":                  "moss/tools/repo_sync.py",
 	"main/tools/test_repo_sync.py":             "moss/tools/test_repo_sync.py",
+	"main/tools/memory_report.py":              "moss/tools/memory_report.py",
+	"main/tools/test_memory_report.py":         "moss/tools/test_memory_report.py",
 	"AGENTS.md":                                "root/AGENTS.md",
 	".agents/skills/create-assistant/SKILL.md": "root/skills/create-assistant/SKILL.md",
 	".agents/skills/help/SKILL.md":             "root/skills/help/SKILL.md",
