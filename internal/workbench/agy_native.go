@@ -264,9 +264,50 @@ type agyCachedHistory struct {
 	source string
 	events []Event
 	used   time.Time
+	// When it was read: a transcript read after ACP failed ("fallback") is
+	// reused for agyFallbackReuse before ACP is tried again.
+	loaded time.Time
 }
 
 const agyHistoryCacheMax = 16
+
+// agyFallbackReuse is how long a transcript read (ACP failed or timed out)
+// is served before session/load is tried again: each try can wait 30-60 s.
+const agyFallbackReuse = 10 * time.Minute
+
+// agyKeptHistory is an ACP history as the store keeps it.
+type agyKeptHistory struct {
+	Stamp  string  `json:"stamp"`
+	Events []Event `json:"events"`
+}
+
+// agyHistoryKeeper keeps ACP histories across restarts: session/load
+// replays the whole conversation (seconds for a long one), and the record
+// only changes when the conversation does.
+type agyHistoryKeeper interface {
+	keptAgyHistory(id string) (agyKeptHistory, bool)
+	keepAgyHistory(id string, h agyKeptHistory)
+}
+
+type storeAgyHistory struct{ s *Store }
+
+func (k storeAgyHistory) keptAgyHistory(id string) (agyKeptHistory, bool) {
+	var h agyKeptHistory
+	ok := k.s.cacheGet("agy-history:"+id, &h)
+	return h, ok
+}
+func (k storeAgyHistory) keepAgyHistory(id string, h agyKeptHistory) {
+	_ = k.s.cacheSet("agy-history:"+id, h)
+}
+
+// agyLoad is a history read under way, shared by requests that come
+// meanwhile.
+type agyLoad struct {
+	done   chan struct{}
+	events []Event
+	source string
+	err    error
+}
 
 func agyHistoryStamp(transcriptPath, updated string) string {
 	stamp := updated
@@ -301,7 +342,9 @@ func (c *NativeCatalog) agyHistory(s Session, before string, limit int, own, run
 		if entry, ok := c.agyHistoryCache[s.ID]; ok {
 			// Paginating backwards always serves from the cached snapshot so
 			// historyIndex and toolCallId stay consistent across pages.
-			if before != "" || (entry.stamp == stamp && (entry.source == "acp" || preferTranscript)) {
+			fresh := entry.stamp == stamp && (entry.source == "acp" || preferTranscript ||
+				(entry.source == "fallback" && time.Since(entry.loaded) < agyFallbackReuse))
+			if before != "" || fresh {
 				entry.used = time.Now()
 				c.agyHistoryCache[s.ID] = entry
 				events := entry.events
@@ -310,17 +353,95 @@ func (c *NativeCatalog) agyHistory(s Session, before string, limit int, own, run
 			}
 		}
 	}
+	kept := c.agyKept
 	c.mu.Unlock()
+	if kept != nil && !preferTranscript {
+		if h, ok := kept.keptAgyHistory(s.ID); ok && h.Stamp == stamp {
+			c.rememberAgyHistory(s.ID, stamp, "acp", h.Events)
+			return sliceAgyHistory(h.Events, before, limit), nil
+		}
+	}
+	events, source, err := c.loadAgyHistory(s, path, preferTranscript)
+	if err != nil {
+		return HistoryPage{}, err
+	}
+	if source == "acp" && kept != nil {
+		kept.keepAgyHistory(s.ID, agyKeptHistory{Stamp: stamp, Events: events})
+	}
+	c.rememberAgyHistory(s.ID, stamp, source, events)
+	return sliceAgyHistory(events, before, limit), nil
+}
 
+// WarmAgyHistories reads the latest n Antigravity conversations ahead,
+// one at a time, shortly after startup: the first open of each would wait
+// for agy to replay it. Ones the store already keeps cost nothing.
+func (m *Manager) WarmAgyHistories(ctx context.Context, n int) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(10 * time.Second):
+	}
+	sessions, err := m.catalog.List()
+	if err != nil {
+		return
+	}
+	var agy []Session
+	for _, s := range sessions {
+		if s.Agent == "agy" && !s.Archived {
+			agy = append(agy, s)
+		}
+	}
+	sort.SliceStable(agy, func(i, j int) bool { return agy[i].Updated > agy[j].Updated })
+	for _, s := range agy[:min(n, len(agy))] {
+		if ctx.Err() != nil {
+			return
+		}
+		// A session this workbench runs reads its own way.
+		m.mu.Lock()
+		r := m.find(s.ID)
+		live := r != nil && r.proc != nil
+		m.mu.Unlock()
+		if !live {
+			_, _ = m.catalog.HistoryWithState(s, "", 1, false, false)
+		}
+	}
+}
+
+// loadAgyHistory reads a history once for all the requests that ask for
+// it meanwhile (two tabs, a reconcile): one agy acp, not one each.
+func (c *NativeCatalog) loadAgyHistory(s Session, path string, preferTranscript bool) ([]Event, string, error) {
+	c.mu.Lock()
+	if l := c.agyLoading[s.ID]; l != nil {
+		c.mu.Unlock()
+		<-l.done
+		return l.events, l.source, l.err
+	}
+	if c.agyLoading == nil {
+		c.agyLoading = map[string]*agyLoad{}
+	}
+	l := &agyLoad{done: make(chan struct{})}
+	c.agyLoading[s.ID] = l
+	c.mu.Unlock()
+	l.events, l.source, l.err = c.readAgyHistory(s, path, preferTranscript)
+	c.mu.Lock()
+	delete(c.agyLoading, s.ID)
+	c.mu.Unlock()
+	close(l.done)
+	return l.events, l.source, l.err
+}
+
+// readAgyHistory reads a history: transcript.jsonl when agy is busy with
+// the session, else a session/load replay (the transcript when that fails).
+func (c *NativeCatalog) readAgyHistory(s Session, path string, preferTranscript bool) ([]Event, string, error) {
 	var events []Event
 	source := ""
 	if preferTranscript {
 		fallback, ferr := readAgyTranscriptHistory(path, s)
 		if ferr != nil {
 			if errors.Is(ferr, os.ErrNotExist) {
-				return HistoryPage{}, errNoTranscript
+				return nil, "", errNoTranscript
 			}
-			return HistoryPage{}, ferr
+			return nil, "", ferr
 		}
 		events = fallback
 		source = "transcript"
@@ -346,18 +467,25 @@ func (c *NativeCatalog) agyHistory(s Session, before string, limit int, own, run
 			// Offline or unauthenticated fallback: read transcript.jsonl directly.
 			if fallback, ferr := readAgyTranscriptHistory(path, s); ferr == nil {
 				events = fallback
-				source = "transcript"
+				source = "fallback"
 			} else {
-				return HistoryPage{}, err
+				return nil, "", err
 			}
 		}
 	}
 
+	return events, source, nil
+}
+
+// rememberAgyHistory keeps a history in memory (the latest
+// agyHistoryCacheMax sessions).
+func (c *NativeCatalog) rememberAgyHistory(id, stamp, source string, events []Event) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.agyHistoryCache == nil {
 		c.agyHistoryCache = map[string]agyCachedHistory{}
 	}
-	if _, exists := c.agyHistoryCache[s.ID]; !exists && len(c.agyHistoryCache) >= agyHistoryCacheMax {
+	if _, exists := c.agyHistoryCache[id]; !exists && len(c.agyHistoryCache) >= agyHistoryCacheMax {
 		var oldestKey string
 		var oldestTime time.Time
 		for k, v := range c.agyHistoryCache {
@@ -367,14 +495,8 @@ func (c *NativeCatalog) agyHistory(s Session, before string, limit int, own, run
 		}
 		delete(c.agyHistoryCache, oldestKey)
 	}
-	c.agyHistoryCache[s.ID] = agyCachedHistory{
-		stamp:  stamp,
-		source: source,
-		events: events,
-		used:   time.Now(),
-	}
-	c.mu.Unlock()
-	return sliceAgyHistory(events, before, limit), nil
+	now := time.Now()
+	c.agyHistoryCache[id] = agyCachedHistory{stamp: stamp, source: source, events: events, used: now, loaded: now}
 }
 
 func sliceAgyHistory(events []Event, before string, limit int) HistoryPage {

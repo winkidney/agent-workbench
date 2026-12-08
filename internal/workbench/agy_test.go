@@ -3,10 +3,12 @@ package workbench
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -1631,5 +1633,137 @@ func TestAgyWakeForgetsOptionsAppliedToTheLastProcess(t *testing.T) {
 	m.mu.Unlock()
 	if agyModeID(applied) == "plan" {
 		t.Fatalf("applied still holds the last process's mode: %+v", applied)
+	}
+}
+
+type memAgyKeeper struct {
+	mu   sync.Mutex
+	kept map[string]agyKeptHistory
+}
+
+func (k *memAgyKeeper) keptAgyHistory(id string) (agyKeptHistory, bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	h, ok := k.kept[id]
+	return h, ok
+}
+func (k *memAgyKeeper) keepAgyHistory(id string, h agyKeptHistory) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.kept[id] = h
+}
+
+// agyHistoryHome is an agy home with one conversation (k-1): its
+// transcript, and an agy acp that replays it after delay.
+func agyHistoryHome(t *testing.T, delay string) (home, fake string) {
+	t.Helper()
+	home = t.TempDir()
+	logDir := filepath.Join(home, "brain", "k-1", ".system_generated", "logs")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(logDir, "transcript.jsonl"), []byte(
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T10:00:00Z","content":"From transcript"}`+"\n",
+	), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fake = script(t, filepath.Join(home, "agy"), `
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+  method=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
+  case "$method" in
+    initialize)
+      printf '{"jsonrpc":"2.0","id":"%s","result":{"protocolVersion":1}}\n' "$id"
+      ;;
+    session/load)
+      sleep `+delay+`
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"k-1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"Q1"}}}}\n'
+      printf '{"jsonrpc":"2.0","id":"%s","result":{}}\n' "$id"
+      ;;
+  esac
+done
+`)
+	return home, fake
+}
+
+// session/load replays a whole conversation: its result outlives a restart,
+// and requests that come while it runs share it.
+func TestAgyHistoryIsKeptAndLoadedOnce(t *testing.T) {
+	posixOnly(t)
+	home, fake := agyHistoryHome(t, "0.3")
+	keeper := &memAgyKeeper{kept: map[string]agyKeptHistory{}}
+	var spawns atomic.Int32
+	catalog := func() *NativeCatalog {
+		c := NewNativeCatalog()
+		c.SetHomes(filepath.Join(home, "no-claude"), filepath.Join(home, "no-codex"), home)
+		c.agyKept = keeper
+		c.startAgy = func(name string) (*agyClient, error) {
+			spawns.Add(1)
+			return startAgyClientWith(agentRun{Binary: fake}, name)
+		}
+		return c
+	}
+	s := Session{ID: "agy:k-1", Agent: "agy", NativeID: "k-1", Cwd: home, Updated: "2026-12-07T10:00:01Z"}
+	c := catalog()
+	var wg sync.WaitGroup
+	pages := make([]HistoryPage, 3)
+	for i := range pages {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			pages[i], _ = c.History(s, "", 10)
+		}(i)
+	}
+	wg.Wait()
+	for i, p := range pages {
+		if len(p.Events) != 1 || !strings.Contains(string(p.Events[0].Data), `"Q1"`) {
+			t.Fatalf("page %d: %+v", i, p)
+		}
+	}
+	if n := spawns.Load(); n != 1 {
+		t.Fatalf("three requests at once started %d agy acp", n)
+	}
+	// A restarted workbench (a new catalog) reads it from the store.
+	if p, err := catalog().History(s, "", 10); err != nil || len(p.Events) != 1 || spawns.Load() != 1 {
+		t.Fatalf("after restart: spawns=%d err=%v page=%+v", spawns.Load(), err, p)
+	}
+	// A changed conversation is read again.
+	s.Updated = "2026-12-07T11:00:00Z"
+	if _, err := catalog().History(s, "", 10); err != nil || spawns.Load() != 2 {
+		t.Fatalf("changed conversation: spawns=%d err=%v", spawns.Load(), err)
+	}
+}
+
+// When session/load fails, the transcript read stands in for a while rather
+// than every open waiting for agy again.
+func TestAgyHistoryFallbackIsReused(t *testing.T) {
+	posixOnly(t)
+	home, _ := agyHistoryHome(t, "0")
+	c := NewNativeCatalog()
+	c.SetHomes(filepath.Join(home, "no-claude"), filepath.Join(home, "no-codex"), home)
+	tries := 0
+	c.startAgy = func(string) (*agyClient, error) {
+		tries++
+		return nil, errors.New("offline")
+	}
+	s := Session{ID: "agy:k-1", Agent: "agy", NativeID: "k-1", Cwd: home, Updated: "2026-12-07T10:00:01Z"}
+	for i := 0; i < 2; i++ {
+		p, err := c.History(s, "", 10)
+		if err != nil || len(p.Events) != 1 || !strings.Contains(string(p.Events[0].Data), `"From transcript"`) {
+			t.Fatalf("read %d: err=%v page=%+v", i, err, p)
+		}
+	}
+	if tries != 1 {
+		t.Fatalf("agy was tried %d times", tries)
+	}
+	// After a while, ACP is tried again.
+	c.mu.Lock()
+	e := c.agyHistoryCache[s.ID]
+	e.loaded = e.loaded.Add(-agyFallbackReuse)
+	c.agyHistoryCache[s.ID] = e
+	c.mu.Unlock()
+	_, _ = c.History(s, "", 10)
+	if tries != 2 {
+		t.Fatalf("agy was tried %d times after the wait", tries)
 	}
 }

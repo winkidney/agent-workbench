@@ -190,6 +190,7 @@ func NewManager(store *Store, launch Launch, idle time.Duration) (*Manager, erro
 	m.catalog = NewNativeCatalog()
 	m.catalog.startCodex = m.startCodexClient
 	m.catalog.startAgy = m.startAgyClient
+	m.catalog.agyKept = storeAgyHistory{m.store}
 	m.loadAgents()
 	return m, nil
 }

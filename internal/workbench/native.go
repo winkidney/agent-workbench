@@ -46,6 +46,11 @@ type NativeCatalog struct {
 	agySeen         string
 	agyHistoryCache map[string]agyCachedHistory
 	byID            map[string]int
+
+	// Histories read through ACP kept across restarts (the manager's
+	// store), and the loads under way, so one session/load serves all.
+	agyKept    agyHistoryKeeper
+	agyLoading map[string]*agyLoad
 }
 
 func NewNativeCatalog() *NativeCatalog {

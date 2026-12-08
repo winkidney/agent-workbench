@@ -1614,6 +1614,8 @@ func Run(ctx context.Context, m *Manager, assets fs.FS, addr, code string) error
 	}()
 	// Routines: what falls due runs (routine.go).
 	go m.RunRoutines(ctx)
+	// The latest Antigravity conversations open at once (agy_native.go).
+	go m.WarmAgyHistories(ctx, 3)
 	// Settings may ask to keep this computer awake (keepawake.go).
 	m.ApplyKeepAwake()
 	go func() {
