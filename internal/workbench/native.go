@@ -1153,7 +1153,10 @@ func (m *Manager) NativeList() ([]Session, error) {
 			list[c.i].ReadOnly = true
 		}
 	}
-	list = append(unlisted, list...)
+	if len(unlisted) > 0 {
+		// An empty list stays an empty list (not null) for the page.
+		list = append(unlisted, list...)
+	}
 	// What other clients are doing, read from the tails of their records.
 	for i, s := range list {
 		if s.Status != "external" {
