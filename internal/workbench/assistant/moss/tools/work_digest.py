@@ -12,7 +12,7 @@ tool output, thinking and notices are left out, so the digest stays small.
 It reads only and saves nothing: Moss distils it (AGENTS.md, Weekly tidy).
 Then, for each project of those sessions whose docs/adr/ (or doc/adr/,
 docs/decisions/) still holds records that landed (accepted, superseded…), a line `adr <project> <count>`: they
-are to become the project's design pages (docs/design/).
+are to be folded into the project's existing documents and deleted.
 
   uv run tools/work_digest.py [--days 7] [--max-bytes 40000]
 """
