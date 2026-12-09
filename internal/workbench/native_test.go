@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -236,5 +237,60 @@ func TestCatalogRereadsOnlyWhatChanged(t *testing.T) {
 	c.mu.Unlock()
 	if files != 1 {
 		t.Fatalf("%d transcripts remembered", files)
+	}
+}
+
+// Claude leaves the registry file of a stopped process behind: the registry
+// is read once for all sessions, and a file is parsed again only when it
+// changes.
+func TestClaudeRegistryReadsChangedFilesOnly(t *testing.T) {
+	if goruntime.GOOS != "linux" {
+		t.Skip("a live entry is matched by its start time on Linux only")
+	}
+	c := NewNativeCatalog()
+	c.ClaudeHome = t.TempDir()
+	dir := filepath.Join(c.ClaudeHome, "sessions")
+	os.MkdirAll(dir, 0o700)
+	write := func(name string, pid int, session, status string) {
+		data := fmt.Sprintf(`{"pid":%d,"procStart":"any","sessionId":%q,"status":%q}`, pid, session, status)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Above any PID Linux hands out: never alive.
+	for i := 0; i < 300; i++ {
+		write(fmt.Sprintf("%d.json", 1<<22+1+i), 1<<22+1+i, fmt.Sprintf("s%d", i), "idle")
+	}
+	write("1.json", os.Getpid(), "live", "busy")
+	if c.Busy(Session{Agent: "claude", NativeID: "s7"}) {
+		t.Fatal("a stopped process holds no session")
+	}
+	if got := c.ClaudeStatus(Session{Agent: "claude", NativeID: "live"}); got != "busy" {
+		t.Fatalf("live status %q", got)
+	}
+	if len(c.registryFiles) != 301 {
+		t.Fatalf("kept %d files", len(c.registryFiles))
+	}
+	// Unchanged size and time: not read again.
+	live := filepath.Join(dir, "1.json")
+	info, _ := os.Stat(live)
+	write("1.json", os.Getpid(), "live", "xxxx")
+	os.Chtimes(live, info.ModTime(), info.ModTime())
+	if got := c.ClaudeStatus(Session{Agent: "claude", NativeID: "live"}); got != "busy" {
+		t.Fatalf("unchanged file read again: %q", got)
+	}
+	// Changed: read again.
+	write("1.json", os.Getpid(), "live", "idle")
+	os.Chtimes(live, info.ModTime().Add(time.Second), info.ModTime().Add(time.Second))
+	if got := c.ClaudeStatus(Session{Agent: "claude", NativeID: "live"}); got != "idle" {
+		t.Fatalf("changed file not read: %q", got)
+	}
+	if _, ok := c.claudeOwner(Session{Agent: "claude", NativeID: "live"}, func(pid int) bool { return pid == os.Getpid() }); ok {
+		t.Fatal("our own process counts as another client")
+	}
+	// Gone: forgotten.
+	os.Remove(live)
+	if c.Busy(Session{Agent: "claude", NativeID: "live"}) || len(c.registryFiles) != 300 {
+		t.Fatalf("removed file still counts (%d kept)", len(c.registryFiles))
 	}
 }

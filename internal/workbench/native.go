@@ -18,10 +18,10 @@ import (
 )
 
 type NativeCatalog struct {
-	mu                    sync.Mutex
-	cached                []Session
-	paths                 map[string]string
-	updated               time.Time
+	mu                             sync.Mutex
+	cached                         []Session
+	paths                          map[string]string
+	updated                        time.Time
 	CodexHome, ClaudeHome, AgyHome string
 	// Where Codex keeps its databases, when not in its home
 	// (CODEX_SQLITE_HOME).
@@ -38,9 +38,9 @@ type NativeCatalog struct {
 	codexPaths map[string]string
 	codexSeen  string
 	// Where each Codex thread was created, by id: it never changes.
-	codexOrigins map[string]string
-	claudeFiles  map[string]claudeFile
-	claudeOrder  []string
+	codexOrigins    map[string]string
+	claudeFiles     map[string]claudeFile
+	claudeOrder     []string
 	agyRows         []Session
 	agyPaths        map[string]string
 	agySeen         string
@@ -51,6 +51,11 @@ type NativeCatalog struct {
 	// store), and the loads under way, so one session/load serves all.
 	agyKept    agyHistoryKeeper
 	agyLoading map[string]*agyLoad
+
+	// Claude's process registry as last read (claudeRegistry).
+	registryMu    sync.Mutex
+	registryDir   string
+	registryFiles map[string]claudeRegistryFile
 }
 
 func NewNativeCatalog() *NativeCatalog {
@@ -623,19 +628,79 @@ func (c *NativeCatalog) claudeOwner(s Session, ours func(pid int) bool) (string,
 }
 
 func (c *NativeCatalog) claudeOwnerWith(s Session, ours func(pid int) bool, found *int) (string, bool) {
-	files, _ := filepath.Glob(filepath.Join(c.ClaudeHome, "sessions", "*.json"))
-	for _, file := range files {
-		data, err := os.ReadFile(file)
+	return c.claudeRegistry().owner(s, ours, found)
+}
+
+// claudeEntry is one file of Claude's process registry (sessions/<pid>.json).
+type claudeEntry struct {
+	PID       int             `json:"pid"`
+	ProcStart json.RawMessage `json:"procStart"`
+	SessionID string          `json:"sessionId"`
+	Status    string          `json:"status"`
+}
+
+// claudeRegistry is Claude's process registry by session id, each session's
+// entries in file name order.
+type claudeRegistry map[string][]claudeEntry
+
+// claudeRegistryFile is a registry file as last read.
+type claudeRegistryFile struct {
+	size  int64
+	mod   time.Time
+	entry claudeEntry
+	ok    bool
+}
+
+// claudeRegistry reads Claude's process registry. Claude leaves the file of
+// a process that was stopped, so the folder keeps growing (hundreds of files
+// after a few days of workbench sessions): only files changed since the last
+// read are parsed again, and the session list takes one snapshot for all its
+// sessions instead of reading the folder per session.
+func (c *NativeCatalog) claudeRegistry() claudeRegistry {
+	dir := filepath.Join(c.ClaudeHome, "sessions")
+	entries, _ := os.ReadDir(dir)
+	c.registryMu.Lock()
+	defer c.registryMu.Unlock()
+	if c.registryDir != dir {
+		c.registryDir, c.registryFiles = dir, map[string]claudeRegistryFile{}
+	}
+	seen := make(map[string]bool, len(entries))
+	reg := claudeRegistry{}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		info, err := e.Info()
 		if err != nil {
 			continue
 		}
-		var v struct {
-			PID       int             `json:"pid"`
-			ProcStart json.RawMessage `json:"procStart"`
-			SessionID string          `json:"sessionId"`
-			Status    string          `json:"status"`
+		seen[name] = true
+		f, ok := c.registryFiles[name]
+		if !ok || f.size != info.Size() || !f.mod.Equal(info.ModTime()) {
+			f = claudeRegistryFile{size: info.Size(), mod: info.ModTime()}
+			if data, err := os.ReadFile(filepath.Join(dir, name)); err == nil {
+				f.ok = json.Unmarshal(data, &f.entry) == nil
+			}
+			c.registryFiles[name] = f
 		}
-		if json.Unmarshal(data, &v) != nil || v.SessionID != s.NativeID || v.PID <= 0 || (ours != nil && ours(v.PID)) {
+		if f.ok && f.entry.PID > 0 && f.entry.SessionID != "" {
+			reg[f.entry.SessionID] = append(reg[f.entry.SessionID], f.entry)
+		}
+	}
+	for name := range c.registryFiles {
+		if !seen[name] {
+			delete(c.registryFiles, name)
+		}
+	}
+	return reg
+}
+
+// owner finds the live Claude process registered for the session, other
+// than ours.
+func (r claudeRegistry) owner(s Session, ours func(pid int) bool, found *int) (string, bool) {
+	for _, v := range r[s.NativeID] {
+		if ours != nil && ours(v.PID) {
 			continue
 		}
 		if processMatches(v.PID, strings.Trim(string(v.ProcStart), "\"")) {
@@ -646,6 +711,15 @@ func (c *NativeCatalog) claudeOwnerWith(s Session, ours func(pid int) bool, foun
 		}
 	}
 	return "", false
+}
+
+// busyIn is Busy with Claude's registry already read.
+func (c *NativeCatalog) busyIn(reg claudeRegistry, s Session) bool {
+	if s.Agent == "claude" {
+		_, ok := reg.owner(s, nil, nil)
+		return ok
+	}
+	return c.Busy(s)
 }
 func (c *NativeCatalog) History(s Session, before string, limit int) (HistoryPage, error) {
 	return c.HistoryWithState(s, before, limit, false, false)
@@ -992,24 +1066,31 @@ func (m *Manager) NativeList() ([]Session, error) {
 		}
 		list = filtered
 	}
+	// Whether another client holds a session is checked on disk after the
+	// lock is released: the list covers every session on the computer, and
+	// the lock is what sending a message or answering a question waits for.
+	type check struct {
+		i     int
+		owner processOwner
+	}
+	var checks []check
 	for i, s := range list {
 		if related := m.activity.Related(s.ID); len(related) > 0 {
 			list[i].Related = related
 		}
-		if r := m.find(s.ID); r != nil {
+		r := m.find(s.ID)
+		if r != nil {
 			// Async questions wait for an answer while the engine sleeps.
 			list[i].Attention = r.session.Attention
 			list[i].Background = r.session.Background
 		}
-		if r := m.find(s.ID); r != nil && r.proc != nil {
+		if r != nil && r.proc != nil {
 			list[i].Status = r.session.Status
-			if o, ok := r.proc.(processOwner); ok && s.Agent == "claude" && m.catalog.ClaudeBusyExcept(s, o.Owns) {
-				list[i].Status = "external"
-				list[i].ReadOnly = true
+			if o, ok := r.proc.(processOwner); ok && s.Agent == "claude" {
+				checks = append(checks, check{i, o})
 			}
-		} else if m.catalog.Busy(s) {
-			list[i].Status = "external"
-			list[i].ReadOnly = true
+		} else {
+			checks = append(checks, check{i, nil})
 		}
 	}
 	// Subagents of an engine here: running while at work, else idle; read
@@ -1018,6 +1099,7 @@ func (m *Manager) NativeList() ([]Session, error) {
 	for i, s := range list {
 		index[s.ID] = i
 	}
+	subagents := map[int]bool{}
 	for _, r := range m.sessions {
 		for id, busy := range ownSubagents(r) {
 			// Unless it runs an engine of its own (only viewed: none).
@@ -1030,9 +1112,11 @@ func (m *Manager) NativeList() ([]Session, error) {
 					list[i].Status = "running"
 				}
 				list[i].ReadOnly = true
+				subagents[i] = true
 			}
 		}
 	}
+	var unlisted []Session
 	for _, r := range m.sessions {
 		// A Claude fork is listed before its first message makes it a
 		// native session (fork.go).
@@ -1040,24 +1124,36 @@ func (m *Manager) NativeList() ([]Session, error) {
 		if (r.proc == nil || r.session.NativeID == "") && !pendingFork {
 			continue
 		}
-		found := false
-		for _, s := range list {
-			if s.ID == r.session.ID {
-				found = true
-				break
-			}
-		}
-		if !found {
+		if _, found := index[r.session.ID]; !found {
 			// Not in the CLI's records yet: it sorts by when it last
 			// did something here.
 			s := r.session
 			if s.Updated == "" {
 				s.Updated = r.last.UTC().Format(time.RFC3339)
 			}
-			list = append([]Session{s}, list...)
+			index[s.ID] = -1
+			unlisted = append([]Session{s}, unlisted...)
 		}
 	}
 	m.mu.Unlock()
+	reg := m.catalog.claudeRegistry()
+	for _, c := range checks {
+		s := list[c.i]
+		if subagents[c.i] {
+			continue
+		}
+		var held bool
+		if c.owner != nil {
+			_, held = reg.owner(s, c.owner.Owns, nil)
+		} else {
+			held = m.catalog.busyIn(reg, s)
+		}
+		if held {
+			list[c.i].Status = "external"
+			list[c.i].ReadOnly = true
+		}
+	}
+	list = append(unlisted, list...)
 	// What other clients are doing, read from the tails of their records.
 	for i, s := range list {
 		if s.Status != "external" {
