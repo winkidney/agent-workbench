@@ -1,4 +1,4 @@
-// The page's address (docs/design/sessions.md): what is on screen, so that opening it
+// The page's address (docs/architecture.md#http-api): what is on screen, so that opening it
 // again shows the same thing. A session is /session/<id>; an assistant
 // (its ongoing conversation, or the card for a new message to it) is
 // /assistant/<dir>; anything else on screen is /.

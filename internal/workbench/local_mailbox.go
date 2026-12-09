@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// The agents' mailbox (docs/design/agent-messages.md): a sandbox that blocks the network
+// The agents' mailbox (docs/architecture.md#agent-messages): a sandbox that blocks the network
 // (Codex's workspace-write, which refuses even loopback and Unix sockets)
 // still lets an agent write to the temporary directory. The command then
 // leaves its request there as a file, and the workbench answers with one;

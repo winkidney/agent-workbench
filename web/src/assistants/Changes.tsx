@@ -85,7 +85,7 @@ function Files({ files }: { files?: string[] }) {
 }
 
 // The latest memory update from the open conversation, above the composer
-// (docs/design/moss-and-memory.md); it can be closed until the next one.
+// (docs/architecture.md#background-runs); it can be closed until the next one.
 export function ChangeBanner({ change }: { change: AssistantChange }) {
   const [closed, setClosed] = useState("");
   const { busy, error, act } = useAct();

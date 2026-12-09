@@ -754,7 +754,7 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 		r.agyDeltaChan = ""
 		m.flushDelta(r)
 		shown := v
-		// The same records as history shows (claude_records.go, docs/design/sessions.md).
+		// The same records as history shows (claude_records.go, docs/architecture.md#native-records).
 		if r.session.Agent == "claude" {
 			noteClaudeLive(v)
 			shown = claudeView(v)
@@ -1133,7 +1133,7 @@ func (m *Manager) ReplyWithNotes(id, key, decision, message string, answers, ann
 		return err
 	}
 	// The user's own approvals are kept: Moss proposes rules from those
-	// they repeat (docs/design/outside-content-and-approvals.md).
+	// they repeat (docs/architecture.md#standing-approvals).
 	if req, _ := v.(map[string]any); req != nil && (decision == "allow" || decision == "allowAlways") {
 		if d := describeRequest(r.session.Agent, req); d.kind == "tool" {
 			m.store.logApproval(ApprovalLog{Session: r.session.ID, Kind: "tool", Tool: d.tool, Detail: requestSummary(d), Cwd: r.session.Cwd})
@@ -1292,7 +1292,7 @@ func (m *Manager) approvalData(r *runtime, key string, v any) map[string]any {
 	if r.session.Agent == "claude" && str(req["tool_name"]) == "ExitPlanMode" && m.planModeBefore(r) == "auto" {
 		data["planResume"] = "auto"
 	}
-	// "Always allow this" (docs/design/outside-content-and-approvals.md).
+	// "Always allow this" (docs/architecture.md#standing-approvals).
 	if (r.session.Agent == "claude" || r.session.Agent == "codex") && m.assistantsRoot() != "" && standingOffer(r.session.Agent, r.session.Cwd, v) {
 		data["standing"] = true
 	}
@@ -1300,7 +1300,7 @@ func (m *Manager) approvalData(r *runtime, key string, v any) map[string]any {
 }
 
 // planModeBefore is the permission mode a Claude session ran in before it
-// planned (docs/design/sessions.md): the one chosen here; else the last one Claude Code
+// planned (docs/architecture.md#engines): the one chosen here; else the last one Claude Code
 // recorded other than plan, which it resumes in when the workbench names
 // none; else the default for new sessions (m.mu held).
 func (m *Manager) planModeBefore(r *runtime) string {

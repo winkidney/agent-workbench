@@ -14,7 +14,7 @@ import {
 
 type Agent = "claude" | "codex" | "agy";
 
-// Assistants used before they are set up (docs/design/assistants.md): what setting up makes,
+// Assistants used before they are set up (docs/architecture.md#assistants): what setting up makes,
 // the personal assistant's name and agent, and the folder for those who
 // look. Confirming sets everything up and opens it.
 export function SetUpDialog({

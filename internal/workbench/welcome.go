@@ -12,7 +12,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Messages Agent Workbench itself sends to assistants (docs/design/moss-and-memory.md): the
+// Messages Agent Workbench itself sends to assistants (docs/architecture.md#moss-and-memory): the
 // personal assistant's welcome after setting up, and a built-in's set-up
 // conversation when it is turned on. They are real turns, labelled
 // "[Workbench: <name>]" for the agent and the transcript.
@@ -79,7 +79,7 @@ func (m *Manager) SetUpMessage(dir string) (Session, error) {
 }
 
 // mossMeta is what the personal assistant's home card says, in the
-// language set up chose (docs/design/assistants.md).
+// language set up chose (docs/architecture.md#files-and-settings).
 type assistantMeta struct {
 	Description  string
 	Capabilities []string

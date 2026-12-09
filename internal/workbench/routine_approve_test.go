@@ -114,7 +114,7 @@ func TestCodexBackgroundRunChangesOnlyItsOwnFiles(t *testing.T) {
 
 // A background Claude's commit and undo cover the files it wrote, and
 // nothing else: a session or another assistant changing the repository at
-// the same time keeps its work, uncommitted (docs/design/routines.md).
+// the same time keeps its work, uncommitted (docs/architecture.md#routines).
 func TestBackgroundRunLeavesOthersWorkAlone(t *testing.T) {
 	m, root := assistantsWithGit(t)
 	dir := mailAssistant(t, m, root, "")

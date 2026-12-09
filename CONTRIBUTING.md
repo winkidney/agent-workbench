@@ -48,11 +48,22 @@ Optional acceptance scripts in `scripts/` use real agents or the real service:
 
 [docs/verification.md](docs/verification.md) records how each feature was verified.
 
-## Design docs
+## Documentation
 
-- [docs/design](docs/design/README.md) says how the workbench behaves now and why, one page per topic. Change the page in the same commit as the behaviour, rewriting what is no longer true; git keeps the history.
-- An ADR ([docs/adr](docs/adr/README.md)) is written only while a larger change is planned: the options, the choice and its cost, status `proposed`. When the change has landed, its facts go into the design pages and the ADR is deleted.
-- Code comments point at a design page (`docs/design/<topic>.md`), never at an ADR.
+Each fact lives in the one document that owns it; another document links to it rather than repeating it.
+
+| Document | Owns |
+| --- | --- |
+| [README.md](README.md) | What Agent Workbench is, a quick install, and the index of documents |
+| [docs/install.md](docs/install.md) | Installing, the service, upgrading and uninstalling |
+| [docs/usage.md](docs/usage.md) | What the user sees and can do, and its limits |
+| [docs/architecture.md](docs/architecture.md) | How it is built: processes, records, store, API, security, and each feature's mechanism |
+| [docs/verification.md](docs/verification.md) | How each feature was verified |
+
+- Update the owning document in the PR that changes the behaviour.
+- Don't add ADRs or design documents. The plan and the reasons go in the PR and its issue; git keeps the history.
+- Code comments point at the owning section (`docs/architecture.md#…`), when they point anywhere.
+- A build, a test run or a simulation does not establish acceptance on a real device.
 
 ## Style
 

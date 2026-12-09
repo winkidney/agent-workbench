@@ -37,7 +37,7 @@ const lines = (s: string) =>
     .map((l) => l.trim())
     .filter(Boolean);
 
-// One assistant's settings (docs/design/assistants.md): its home card, agent, topics, on/off,
+// One assistant's settings (docs/architecture.md#files-and-settings): its home card, agent, topics, on/off,
 // routines and files. Saving changes only those lines of its assistant.toml.
 export function AssistantSettings({
   assistant: a,
@@ -64,9 +64,9 @@ export function AssistantSettings({
     a.sessions || "per-task",
   );
   const [enabled, setEnabled] = useState(a.enabled !== false);
-  // Its icon (docs/design/assistants.md): a drawing's name, or "file" for its uploaded image.
+  // Its icon (docs/architecture.md#files-and-settings): a drawing's name, or "file" for its uploaded image.
   const [icon, setIcon] = useState(a.icon || DEFAULT_ICON);
-  // Its own session settings, per agent (docs/design/assistants.md), and what an unset one
+  // Its own session settings, per agent (docs/architecture.md#files-and-settings), and what an unset one
   // falls back to (Settings → Agents).
   const [options, setOptions] = useState<Partial<Record<Agent, Options>>>(
     () => ({

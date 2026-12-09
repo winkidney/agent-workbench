@@ -2,7 +2,7 @@ package workbench
 
 import "sync"
 
-// Keeping the computer awake (docs/design/this-computer.md): two switches in Settings → General,
+// Keeping the computer awake (docs/architecture.md#this-computer): two switches in Settings → General,
 // off by default. While the workbench runs and a switch is on, it holds what
 // stops the computer it runs on from sleeping, or from locking (and blanking)
 // its screen when idle: a locked screen leaves agents without a display for

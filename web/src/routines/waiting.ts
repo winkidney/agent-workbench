@@ -10,7 +10,7 @@ export type RunningRun = { routine: string; name: string; run: RoutineRun };
 export type ReportRun = { routine: string; name: string; run: RoutineRun };
 
 // By the assistant they belong to: runs that wait for the user's approval
-// (docs/design/outside-content-and-approvals.md), how many and the routines they come from; the reports for the
+// (docs/architecture.md#background-runs), how many and the routines they come from; the reports for the
 // user not yet seen; and the runs under way, which its sidebar row shows as
 // running.
 export type WaitingRuns = Record<

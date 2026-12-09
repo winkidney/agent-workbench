@@ -19,7 +19,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-// Terminal tabs (docs/design/preview-panel.md): a shell on a pseudo-terminal in a session's
+// Terminal tabs (docs/architecture.md#previews): a shell on a pseudo-terminal in a session's
 // directory, shown in the preview panel. A terminal lives until it is closed,
 // its shell exits, its session is deleted or the workbench stops; hiding or
 // reloading the page never ends it. What it holds is taken as needed (its

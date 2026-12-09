@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// The agents' own commands (docs/design/routines.md): an agent in a session runs
+// The agents' own commands (docs/architecture.md#routines): an agent in a session runs
 // `agent-workbench routine add …` or `assistant send …`, which call
 // /api/local/* here. Only this computer may call them, with the token the
 // workbench writes to <data dir>/agent-token at every start; the engines
@@ -201,7 +201,7 @@ func (m *Manager) fromLabel(caller string) string {
 }
 
 // AgentNewSession starts a session the user asked an assistant for (the
-// start-session skill, docs/design/assistants.md): an ordinary session in dir with the
+// start-session skill, docs/architecture.md#separate-sessions): an ordinary session in dir with the
 // user's new-session settings and the assistant's message as its first.
 // Only an assistant's session may ask, not a terminal or another session.
 func (m *Manager) AgentNewSession(caller, dir, agent, title, text string) (Session, error) {
@@ -425,7 +425,7 @@ func (s *Server) localAgentAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, u)
 	case rest == "assistants/reload" && r.Method == "POST":
-		// An agent changed an assistant.toml: apply it now (docs/design/moss-and-memory.md). As
+		// An agent changed an assistant.toml: apply it now (docs/architecture.md#moss-and-memory). As
 		// at start, installed assistants' missing definitions come back.
 		m.reloadShared()
 		m.assistantsChanged()

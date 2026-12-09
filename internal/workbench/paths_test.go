@@ -129,7 +129,7 @@ func TestMediaServesVideoRangesAndRefusesActiveContent(t *testing.T) {
 		"path=a.svg":               "415",
 		"path=fake.mp4":            "415",
 		"path=video/clip.mp4":      "404", // no base, not related: not found, quietly
-		"path=../etc/passwd.png":   "404", // looked for outside too (docs/design/preview-panel.md)
+		"path=../etc/passwd.png":   "404", // looked for outside too (docs/architecture.md#previews)
 		"path=game/README.md":      "415",
 		"path=missing/nothing.png": "404",
 	} {

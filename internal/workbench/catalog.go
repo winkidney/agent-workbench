@@ -14,7 +14,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Catalogs (docs/design/assistants.md): git repositories of assistant definitions, one
+// Catalogs (docs/architecture.md#catalogs): git repositories of assistant definitions, one
 // folder with an assistant.toml each, that the user installs assistants
 // from. What was installed is in assistants.lock.toml at the top of the
 // repository of assistants: where from, at which commit, and each
@@ -158,7 +158,7 @@ type CatalogEntry struct {
 }
 
 // codexWarning: an assistant whose Claude settings deny it things should
-// run Codex in a sandbox too (docs/design/assistants.md, agents alike).
+// run Codex in a sandbox too (docs/architecture.md#catalogs, agents alike).
 func codexWarning(f AssistantFile, claudeDenies bool) string {
 	if !claudeDenies || f.Options["codex"].Permissions != "" || (len(f.Agents) > 0 && !inList(f.Agents, "codex")) {
 		return ""
@@ -258,7 +258,7 @@ func readLock(root string) (Lock, error) {
 	return l, err
 }
 
-const lockHeader = `# The assistants installed from a catalog (Agent Workbench, docs/design/assistants.md): where
+const lockHeader = `# The assistants installed from a catalog (Agent Workbench): where
 # each came from and the digest of each definition file there. A file that
 # still matches is not committed in this repository; Agent Workbench puts it
 # back from the catalog when it is missing.
@@ -279,13 +279,11 @@ func writeLock(root string, l Lock) error {
 // Keeping the repository to the user's data.
 
 const (
-	excludeBegin = "# Agent Workbench: definition files as their catalog has them (docs/design/assistants.md)"
+	// Earlier versions ended this line with a reference in brackets: the
+	// line is found by this start, so their block is replaced too.
+	excludeBegin = "# Agent Workbench: definition files as their catalog has them"
 	excludeEnd   = "# end of Agent Workbench's definition files"
 )
-
-// The block's first line as earlier versions wrote it: found and replaced
-// like the current one.
-var excludeBegins = []string{excludeBegin, "# Agent Workbench: definition files as their catalog has them (ADR 0031)"}
 
 // refreshManaged names, in .git/info/exclude, the installed assistants'
 // definition files that match their catalog and the files made where they
@@ -354,11 +352,9 @@ func writeExclude(root string, paths []string) error {
 	path := filepath.Join(root, ".git", "info", "exclude")
 	old, _ := os.ReadFile(path)
 	text := string(old)
-	for _, begin := range excludeBegins {
-		if i := strings.Index(text, begin); i >= 0 {
-			if j := strings.Index(text[i:], excludeEnd); j >= 0 {
-				text = text[:i] + strings.TrimPrefix(text[i+j+len(excludeEnd):], "\n")
-			}
+	if i := strings.Index(text, excludeBegin); i >= 0 {
+		if j := strings.Index(text[i:], excludeEnd); j >= 0 {
+			text = text[:i] + strings.TrimPrefix(text[i+j+len(excludeEnd):], "\n")
 		}
 	}
 	var b strings.Builder
@@ -657,7 +653,7 @@ func lockEntryValid(dir string, e LockEntry) bool {
 // answering), instead of holding the catalog's lock.
 var slowAbort = []string{"-c", "protocol.file.allow=always", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60"}
 
-// Background runs and definition files (docs/design/outside-content-and-approvals.md, docs/design/routines.md): a definition file
+// Background runs and definition files (docs/architecture.md#background-runs, docs/architecture.md#routines): a definition file
 // as its catalog has it is not tracked, so git cannot say a run changed it.
 // The run's writes to them are put back from a copy taken before.
 

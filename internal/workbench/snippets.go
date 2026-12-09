@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 )
 
-// Snippets (docs/design/composer.md): short prompts the user keeps in one Markdown file of
+// Snippets (docs/architecture.md#snippets): short prompts the user keeps in one Markdown file of
 // the wiki, inserted in the composer with "/s" and edited with "/snippets".
 // The page parses the file; the server only reads and writes it. The file
 // lies outside any session's directory (a Moss session runs in main/), so it

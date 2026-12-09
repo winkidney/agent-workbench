@@ -1,5 +1,5 @@
 // Routines: messages and commands the workbench runs on a schedule
-// (internal/workbench/routine.go, docs/design/routines.md). Types and the pure parts of
+// (internal/workbench/routine.go, docs/architecture.md#routines). Types and the pure parts of
 // the form.
 import type { Options } from "../AgentControls";
 
@@ -39,7 +39,7 @@ export type RoutineRun = {
     | "skipped"
     | "merged";
   session?: string;
-  // The assistant whose lane it went through (docs/design/routines.md).
+  // The assistant whose lane it went through (docs/architecture.md#routines).
   assistant?: string;
   // merged: the run that carried its output; on that run, how many runs
   // went with it.
@@ -76,12 +76,12 @@ export type Routine = {
   recent?: RoutineRun[];
   // Its assistant is turned off: it waits.
   assistantOff?: boolean;
-  // What its command prints waits for the user's approval (docs/design/outside-content-and-approvals.md), with
+  // What its command prints waits for the user's approval (docs/architecture.md#background-runs), with
   // a file to look at first; its runs that wait, oldest first.
   approve?: boolean;
   preview?: string;
   // Its runs that wait for their assistant's other routine work to finish
-  // (docs/design/routines.md), oldest first.
+  // (docs/architecture.md#routines), oldest first.
   held?: RoutineRun[];
   waiting?: RoutineRun[];
   // Its newest run whose report is for the user and not yet seen.

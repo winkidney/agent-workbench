@@ -1,7 +1,7 @@
 import { needsYou } from "../attention";
 import type { UpdateStatus } from "./about";
 
-// Install and restart (docs/design/this-computer.md): what the About tab says before and after.
+// Install and restart (docs/architecture.md#this-computer): what the About tab says before and after.
 
 type SessionLike = {
   id: string;

@@ -39,7 +39,7 @@ import { Button } from "../components/ui/button";
 import { Markdown } from "../transcript/Markdown";
 import { EnvContext, type Env } from "../transcript/media";
 
-// An assistant's home card (docs/design/assistants.md): what it does, what it can do,
+// An assistant's home card (docs/architecture.md#files-and-settings): what it does, what it can do,
 // requests to try, its routines, and whether it is set up. Shown above a new
 // request and from the ⓘ button in its conversations.
 export function AssistantHome({
@@ -80,7 +80,7 @@ export function AssistantHome({
   }, [a.dir, reload]);
   // Approves or dismisses every run of r that waits, at once: approved,
   // what their commands printed goes to the agent as one message, one
-  // conversation (docs/design/outside-content-and-approvals.md, docs/design/routines.md).
+  // conversation (docs/architecture.md#routines).
   const decide = async (r: Routine, action: "approve" | "dismiss") => {
     setDeciding(r.id);
     setError("");
@@ -142,7 +142,7 @@ export function AssistantHome({
   return (
     <section className="assistant-home" aria-label={`${a.name}: about`}>
       <header className="assistant-home-head">
-        {/* Its icon, its agent as a badge (docs/design/assistants.md). */}
+        {/* Its icon, its agent as a badge (docs/architecture.md#files-and-settings). */}
         {(a.agent === "claude" || a.agent === "codex" || a.agent === "agy") && (
           <AssistantIcon
             {...iconOf(a)}
@@ -483,9 +483,9 @@ export function RunningNow({
 }
 
 // A preview shows outside content (a mail's sender and subject), and the
-// user only reads it before deciding (docs/design/routines.md): its links do nothing, but a
+// user only reads it before deciding (docs/architecture.md#routines): its links do nothing, but a
 // link to a Markdown file beside the preview (a mail's file) shows that file
-// in place (docs/design/routines.md), and the links in that file do nothing at all.
+// in place (docs/architecture.md#routines), and the links in that file do nothing at all.
 const PREVIEW_ENV: Env = {
   cwd: "",
   openUrl: () => {},
@@ -497,7 +497,7 @@ const PREVIEW_ENV: Env = {
 };
 
 // A routine whose runs wait for the assistant's other routine work to
-// finish (docs/design/routines.md): they start on their own when it does; Start now runs
+// finish (docs/architecture.md#routines): they start on their own when it does; Start now runs
 // the oldest beside it, Dismiss drops it.
 export function HeldCard({
   routine: r,
@@ -558,7 +558,7 @@ export function HeldCard({
 }
 
 // The API path that reads a file a preview links to: a relative .md path
-// only; the server checks it stays in the preview's folder (docs/design/routines.md).
+// only; the server checks it stays in the preview's folder (docs/architecture.md#routines).
 export function previewFilePath(routine: string, path: string): string | null {
   const p = path.trim().replace(/^\.\//, "");
   if (!p || p.startsWith("/") || /^[a-z]+:/i.test(p) || !/\.md$/i.test(p))
@@ -566,10 +566,10 @@ export function previewFilePath(routine: string, path: string): string | null {
   return `routines/${encodeURIComponent(routine)}/preview?file=${encodeURIComponent(p)}`;
 }
 
-// A routine whose runs wait for approval (docs/design/outside-content-and-approvals.md). With a preview, the
+// A routine whose runs wait for approval (docs/architecture.md#routines). With a preview, the
 // workbench reads the file itself and shows it here, on any page, and
 // Approve waits until the user has opened what the waiting runs wrote
-// (docs/design/routines.md). Dismiss never waits: it sends nothing.
+// (docs/architecture.md#routines). Dismiss never waits: it sends nothing.
 export function WaitingCard({
   routine: r,
   deciding,

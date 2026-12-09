@@ -321,7 +321,7 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		// Any other address is the page's own (a session's, an assistant's;
-		// docs/design/sessions.md), which finds what it names or says it is not there.
+		// docs/architecture.md#http-api), which finds what it names or says it is not there.
 		path = "index.html"
 		data, err = fs.ReadFile(s.Assets, path)
 	}
@@ -349,7 +349,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	m := s.Manager
 	switch {
 	case strings.HasPrefix(path, "messages/") && r.Method == "GET":
-		// An agent's message, for the page's links (docs/design/agent-messages.md).
+		// An agent's message, for the page's links (docs/architecture.md#agent-messages).
 		v, err := m.AgentMessageNow(strings.TrimPrefix(path, "messages/"))
 		if err != nil {
 			http.Error(w, err.Error(), 404)
@@ -1192,7 +1192,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		case "end-elsewhere":
-			// Ends what holds the session in another client (docs/design/sessions.md).
+			// Ends what holds the session in another client (docs/architecture.md#forks).
 			var v struct{ PID int }
 			_ = json.NewDecoder(r.Body).Decode(&v)
 			h, endErr := m.EndElsewhere(id, v.PID)
@@ -1283,7 +1283,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 				Annotations map[string]any
 				// The permission mode an approved Claude plan continues in.
 				Mode string
-				// "Always allow this": a standing approval first (docs/design/outside-content-and-approvals.md).
+				// "Always allow this": a standing approval first (docs/architecture.md#standing-approvals).
 				Standing bool
 			}
 			err = decode(w, r, &v)
@@ -1318,7 +1318,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 // heartbeatEvery keeps a quiet stream open through proxies (Cloudflare
 // closes one idle for 100 seconds) without waking a phone every second. It
 // is a ping event, not a comment: the page sees it, and makes the stream
-// again when even pings stop (docs/design/sessions.md). A variable for tests.
+// again when even pings stop (docs/architecture.md#store-and-events). A variable for tests.
 var heartbeatEvery = 15 * time.Second
 
 // forPage: what a page viewing session uses of the event log. The list's
@@ -1363,7 +1363,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 	// Where this stream starts, also as its id: a page that renews it, or a
 	// browser reconnecting on its own, resumes there even before any event
-	// came (docs/design/sessions.md).
+	// came (docs/architecture.md#store-and-events).
 	hello, _ := json.Marshal(map[string]any{"build": s.build, "after": after})
 	send("id: %d\nevent: hello\ndata: %s\n\n", after, hello)
 	// A session another client runs is followed through its native record
@@ -1458,7 +1458,7 @@ func (s *Server) media(w http.ResponseWriter, r *http.Request) {
 	full, _, err := s.Manager.ResolvePath(q.Get("session"), q.Get("base"), path)
 	if errors.Is(err, errOutside) {
 		// Images and videos are shown wherever they are, to anyone signed
-		// in (docs/design/preview-panel.md): the agents read and write anywhere the user can,
+		// in (docs/architecture.md#previews): the agents read and write anywhere the user can,
 		// and often save screenshots and generated images elsewhere.
 		full, err = s.Manager.MediaPath(q.Get("session"), q.Get("base"), path)
 	}

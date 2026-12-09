@@ -27,7 +27,7 @@ const card = (r: Routine) =>
     <WaitingCard routine={r} deciding={false} onDecide={() => {}} />,
   );
 
-describe("a routine waiting for approval (docs/design/routines.md)", () => {
+describe("a routine waiting for approval (docs/architecture.md#routines)", () => {
   it("offers its preview and waits for it before Approve", () => {
     const html = card(routine("/home/me/mail/raw/preview.md"));
     expect(html).toContain("Preview");
@@ -43,7 +43,7 @@ describe("a routine waiting for approval (docs/design/routines.md)", () => {
     expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*>Approve<\/button>/);
   });
 
-  it("opens only relative Markdown files beside the preview (docs/design/routines.md)", () => {
+  it("opens only relative Markdown files beside the preview (docs/architecture.md#routines)", () => {
     expect(previewFilePath("mail/Check mail", "2026-11-27/abc.md")).toBe(
       "routines/mail%2FCheck%20mail/preview?file=2026-11-27%2Fabc.md",
     );
@@ -62,7 +62,7 @@ describe("a routine waiting for approval (docs/design/routines.md)", () => {
   });
 });
 
-describe("a routine whose runs wait for their turn (docs/design/routines.md)", () => {
+describe("a routine whose runs wait for their turn (docs/architecture.md#routines)", () => {
   const held = (n: number, behindSession?: string) =>
     ({
       id: "r1",

@@ -1,4 +1,4 @@
-// Snippets (docs/design/composer.md): short prompts kept in the wiki's snippets.md, listed
+// Snippets (docs/architecture.md#snippets): short prompts kept in the wiki's snippets.md, listed
 // by "/s " in the composer and edited with "/snippets". The server only reads
 // and writes the file (GET/PUT /api/snippets); it is parsed here.
 import { checkAccess } from "../lib/api";

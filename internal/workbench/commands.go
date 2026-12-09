@@ -77,7 +77,7 @@ var workbenchCommands = []workbenchCommand{
 	{Command: Command{Name: "usage", Description: "Show account usage and limits", Action: "status"}},
 	{agents: "codex", Command: Command{Name: "skills", Description: "Use skills for specific tasks", Action: "skills"}},
 	{agents: "codex,agy", Command: Command{Name: "quit", Aliases: []string{"exit"}, Description: "Put the engine to sleep"}},
-	// Snippets (docs/design/composer.md): the page inserts or edits them; never sent.
+	// Snippets (docs/architecture.md#snippets): the page inserts or edits them; never sent.
 	{Command: Command{Name: "s", ArgumentHint: "<filter>", Description: "Insert a snippet", Action: "snippet"}},
 	{Command: Command{Name: "snippets", Description: "Edit your snippets", Action: "snippets"}},
 }

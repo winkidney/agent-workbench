@@ -23,7 +23,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Assistants (docs/design/assistants.md): a folder of assistants, one per folder with an
+// Assistants (docs/architecture.md#assistants): a folder of assistants, one per folder with an
 // assistant.toml, kept in one git repository. Their procedures are the
 // CLIs' own instruction files (AGENTS.md, CLAUDE.md, read up the tree), so
 // the workbench only reads assistant.toml: where sessions start, how topics
@@ -37,7 +37,7 @@ type AssistantFile struct {
 	Name string `toml:"name"`
 	// false: turned off (hidden under Show more, routines paused).
 	Enabled *bool `toml:"enabled"`
-	// What the page shows about it (docs/design/assistants.md).
+	// What the page shows about it (docs/architecture.md#files-and-settings).
 	Description  string   `toml:"description"`
 	Capabilities []string `toml:"capabilities"`
 	Examples     []string `toml:"examples"`
@@ -49,17 +49,17 @@ type AssistantFile struct {
 	Agent    string `toml:"agent"`
 	Sessions string `toml:"sessions"`
 	Memory   string `toml:"memory"`
-	// Its icon: a built-in drawing's name, or a .png in its folder (docs/design/assistants.md).
+	// Its icon: a built-in drawing's name, or a .png in its folder (docs/architecture.md#files-and-settings).
 	Icon string `toml:"icon"`
-	// The agents its author made it for; none means both (docs/design/assistants.md).
+	// The agents its author made it for; none means both (docs/architecture.md#catalogs).
 	Agents []string `toml:"agents"`
-	// Its sessions' model, effort, mode and permissions, by agent (docs/design/assistants.md).
+	// Its sessions' model, effort, mode and permissions, by agent (docs/architecture.md#files-and-settings).
 	Options  map[string]AgentOptions `toml:"options"`
 	Routines []FileRoutine           `toml:"routines"`
 	// What it runs that sends, posts or pays: never allowed by a standing
-	// approval (docs/design/outside-content-and-approvals.md).
+	// approval (docs/architecture.md#standing-approvals).
 	Outward []string `toml:"outward"`
-	// Its card in other languages, by language (docs/design/assistants.md): the fields
+	// Its card in other languages, by language (docs/architecture.md#files-and-settings): the fields
 	// above are English, and stay where a translation leaves one out.
 	Translations map[string]CardText `toml:"translations"`
 }
@@ -113,7 +113,7 @@ func (f AssistantFile) checkTranslations() error {
 	return nil
 }
 
-// checkCard: what a card shows fits on it (docs/design/assistants.md).
+// checkCard: what a card shows fits on it (docs/architecture.md#files-and-settings).
 func checkCard(prefix string, description string, lists map[string][]string) error {
 	if err := oneLine(prefix+"description", description); err != nil {
 		return err
@@ -144,15 +144,15 @@ type FileRoutine struct {
 	Command        string   `toml:"command"`
 	Timeout        int      `toml:"timeout"`
 	NotifyOnOutput bool     `toml:"notify_on_output"`
-	// The message goes to a background run, not a session (docs/design/moss-and-memory.md).
+	// The message goes to a background run, not a session (docs/architecture.md#background-runs).
 	Background bool `toml:"background"`
 	// What the command printed waits for the user's approval, with Preview
-	// (a file in the assistant's folder) to look at first (docs/design/outside-content-and-approvals.md).
+	// (a file in the assistant's folder) to look at first (docs/architecture.md#background-runs).
 	Approve bool   `toml:"approve"`
 	Preview string `toml:"preview"`
 	Enabled *bool  `toml:"enabled"`
 	// The computers (host names) it runs on; none: every computer that
-	// runs this repository (docs/design/computers-and-private-words.md).
+	// runs this repository (docs/architecture.md#computers-and-private-words).
 	Computers []string `toml:"computers"`
 }
 
@@ -197,20 +197,20 @@ type Assistant struct {
 	Routines int    `json:"routines"`
 	// Turned on (the personal assistant always is).
 	Enabled bool `json:"enabled"`
-	// What it does, can do, and requests to try; set up yet (docs/design/assistants.md).
+	// What it does, can do, and requests to try; set up yet (docs/architecture.md#files-and-settings).
 	Description  string   `json:"description,omitempty"`
 	Capabilities []string `json:"capabilities,omitempty"`
 	Examples     []string `json:"examples,omitempty"`
 	Requires     []string `json:"requires,omitempty"`
 	Ready        bool     `json:"ready"`
-	// Its own session settings, by agent (docs/design/assistants.md).
+	// Its own session settings, by agent (docs/architecture.md#files-and-settings).
 	Options map[string]AgentOptions `json:"options,omitempty"`
 	// What is wrong with its assistant.toml; it is then not used.
 	Error string `json:"error,omitempty"`
 	// continuous: the session of the ongoing topic, and earlier ones.
 	Current  string   `json:"current,omitempty"`
 	Previous []string `json:"previous,omitempty"`
-	// Its icon (docs/design/assistants.md): a built-in drawing's name, or "file" for the
+	// Its icon (docs/architecture.md#files-and-settings): a built-in drawing's name, or "file" for the
 	// image in its folder, at IconVersion (its modification time, ms).
 	Icon        string `json:"icon,omitempty"`
 	IconVersion int64  `json:"iconVersion,omitempty"`
@@ -354,7 +354,7 @@ func fileRoutineID(dir, name string) string {
 }
 
 // readAssistant reads one assistant.toml.
-// Limits on what the home card shows (docs/design/assistants.md).
+// Limits on what the home card shows (docs/architecture.md#files-and-settings).
 const (
 	metaItems = 12
 	metaChars = 200
@@ -564,7 +564,7 @@ func (m *Manager) Assistants() []Assistant {
 	root := m.assistantsRoot()
 	// The files are read once, and again only when something says they
 	// changed (assistantsChanged: the page, `assistant reload`, Reload
-	// assistants): no polling the disk (docs/design/assistants.md).
+	// assistants): no polling the disk (docs/architecture.md#files-and-settings).
 	sig := "loaded:" + root
 	m.as.mu.Lock()
 	if m.as.seen == sig && m.as.list != nil {
@@ -1007,7 +1007,7 @@ func (m *Manager) SetUpAssistants(root, agent, name string) error {
 // setUp sets assistants up and reports whether it made the personal
 // assistant (which then gets a welcome, welcome.go). lang "" keeps the
 // language already chosen: saved here, or named by the repository's rules
-// (a clone), else this computer's (docs/design/assistants.md).
+// (a clone), else this computer's (docs/architecture.md#files-and-settings).
 func (m *Manager) setUp(root, agent, name, lang string) (bool, error) {
 	if lang == "" {
 		var v assistantsSetting
@@ -1377,7 +1377,7 @@ type AssistantPatch struct {
 	Examples              *[]string
 	Requires              *[]string
 	Enabled, Ready        *bool
-	// A built-in icon's name, or a .png in its folder (docs/design/assistants.md).
+	// A built-in icon's name, or a .png in its folder (docs/architecture.md#files-and-settings).
 	Icon *string
 	// Its session settings for an agent: the whole table, "" leaves a key
 	// to Settings → Agents.
@@ -1401,7 +1401,7 @@ func (m *Manager) PatchAssistant(dir string, p AssistantPatch) (Assistant, error
 		return a, err
 	}
 	// The owner's choices go to settings.toml, the author's text to
-	// assistant.toml (defs.go, docs/design/assistants.md).
+	// assistant.toml (defs.go, docs/architecture.md#catalogs).
 	settings, err := readSettings(a.Path)
 	if err != nil {
 		return a, err

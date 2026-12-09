@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// The language assistants write to the user in (docs/design/moss-and-memory.md): chosen when
+// The language assistants write to the user in (docs/architecture.md#moss-and-memory): chosen when
 // setting up, changed in Settings, named by a rule in the root AGENTS.md.
 
 // Languages the welcome and set-up messages are written in.
@@ -104,7 +104,7 @@ func (m *Manager) SetLanguage(lang string) error {
 	if err := m.store.setting("assistants", v); err != nil {
 		return err
 	}
-	// Cards are shown in the language (docs/design/assistants.md).
+	// Cards are shown in the language (docs/architecture.md#files-and-settings).
 	m.assistantsChanged()
 	if v.Root == "" {
 		return nil

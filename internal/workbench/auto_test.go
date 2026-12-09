@@ -231,7 +231,7 @@ func TestClaudePlanReturnsToAutoMode(t *testing.T) {
 
 // A plan offers auto mode when the session ran in it before planning, even
 // with no permission chosen here: Claude Code then resumed the mode its
-// record holds (docs/design/sessions.md).
+// record holds (docs/architecture.md#engines).
 func TestClaudePlanOffersTheAutoModeItRanIn(t *testing.T) {
 	for _, c := range []struct {
 		name   string

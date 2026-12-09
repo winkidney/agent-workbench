@@ -76,7 +76,7 @@ export function NewSession({
   onCreated: (s: Session) => void;
   // Opens added images in the viewer.
   onView?: (items: ViewItem[], index: number) => void;
-  // "/snippets" (docs/design/composer.md).
+  // "/snippets" (docs/architecture.md#snippets).
   onEditSnippets?: () => void;
 }) {
   // The assistant's sessions that need the user, named on its card.
@@ -97,7 +97,7 @@ export function NewSession({
   const cwd = assistant?.path ?? chosenCwd;
   const [options, setOptions] = useState<Options>({});
   // An assistant's settings as they were loaded, to offer saving changes
-  // as its own (docs/design/assistants.md).
+  // as its own (docs/architecture.md#files-and-settings).
   const [started, setStarted] = useState<Options | null>(null);
   const [savedDefault, setSavedDefault] = useState(false);
   const changed =
@@ -260,7 +260,7 @@ export function NewSession({
           </>
         )}
       </div>
-      {/* The assistant's home card (docs/design/assistants.md); its examples fill the box. */}
+      {/* The assistant's home card (docs/architecture.md#files-and-settings); its examples fill the box. */}
       {assistant && (
         <AssistantHome assistant={assistant} waiting={waiting} onTry={fill} />
       )}

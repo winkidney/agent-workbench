@@ -14,7 +14,7 @@ import (
 	"github.com/winkidney/agent-workbench/internal/workbench"
 )
 
-// Agents asking and telling each other (docs/design/agent-messages.md).
+// Agents asking and telling each other (docs/architecture.md#agent-messages).
 
 const messageUsage = `usage:
   agent-workbench ask TARGET TEXT [--wait 10m]

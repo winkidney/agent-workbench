@@ -122,7 +122,7 @@ export function SidePanel({
   const closable =
     !!current && !terminal(current.status) && current.status !== "closing";
   return (
-    // In the right panel, in place of the Outputs (docs/design/side-chat.md). Esc hides it
+    // In the right panel, in place of the Outputs (docs/architecture.md#side-chats). Esc hides it
     // only while focus is in it (a running answer stops first, SideView);
     // elsewhere Esc keeps interrupting the main turn.
     <aside

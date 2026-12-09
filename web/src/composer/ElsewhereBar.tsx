@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 
-// What holds a session in another client (docs/design/sessions.md).
+// What holds a session in another client (docs/architecture.md#forks).
 export type Holder = {
   kind: "process" | "client" | "workbench" | "shared" | "unknown" | "none";
   pid?: number;

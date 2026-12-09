@@ -18,7 +18,7 @@ var updateViews = flag.Bool("update", false, "rewrite testdata/claude/*.view.jso
 // (<case>.transcript.jsonl). History must read the transcript as
 // <case>.view.json says, which the page's tests read too
 // (web/src/transcript/records.test.ts), and live must show what history
-// shows under the same key (docs/design/sessions.md).
+// shows under the same key (docs/architecture.md#native-records).
 func TestClaudeRecordsReadAliveAsInHistory(t *testing.T) {
 	files, _ := filepath.Glob("testdata/claude/*.transcript.jsonl")
 	if len(files) == 0 {

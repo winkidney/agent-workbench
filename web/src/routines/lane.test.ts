@@ -12,7 +12,7 @@ const run = (over: Partial<RoutineRun>) =>
     ...over,
   }) as RoutineRun;
 
-describe("runs that take turns (docs/design/routines.md)", () => {
+describe("runs that take turns (docs/architecture.md#routines)", () => {
   it("says what a held run waits for, and counts it as under way", () => {
     const held = run({ status: "held", behind: "Daily summary" });
     expect(runSummary(held)).toBe("Waiting for its turn, after Daily summary");

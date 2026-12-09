@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Credentials stay out of the repository of assistants (docs/design/moss-and-memory.md): a git
+// Credentials stay out of the repository of assistants (docs/architecture.md#moss-and-memory): a git
 // pre-commit check refuses commits that carry them, whoever commits (an
 // assistant, the workbench, the user), and the root .gitignore leaves out
 // the usual credential files. Only on the user's explicit request does a

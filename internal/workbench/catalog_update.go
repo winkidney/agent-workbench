@@ -15,7 +15,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Updating an installed assistant from its catalog (docs/design/assistants.md): the user's
+// Updating an installed assistant from its catalog (docs/architecture.md#catalogs): the user's
 // copy is always the catalog's plus their own changes. A file they did not
 // change takes the catalog's new version; one they changed has the
 // catalog's change merged into it (git merge-file, the locked version as

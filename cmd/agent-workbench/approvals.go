@@ -10,7 +10,7 @@ import (
 	"github.com/winkidney/agent-workbench/internal/workbench"
 )
 
-// Standing approvals (docs/design/outside-content-and-approvals.md): what was approved, and rules to propose.
+// Standing approvals (docs/architecture.md#standing-approvals): what was approved, and rules to propose.
 
 const approvalsUsage = `usage:
   agent-workbench approvals log [--days 7]

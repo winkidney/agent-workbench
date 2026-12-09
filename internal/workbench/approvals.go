@@ -19,7 +19,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Standing approvals (docs/design/outside-content-and-approvals.md): rules the user wrote in the repository of
+// Standing approvals (docs/architecture.md#standing-approvals): rules the user wrote in the repository of
 // assistants allow a tool request, send an assistant's questions back to
 // the session that asked it, or let a routine's run go on, without the
 // user. Rules only allow; matching is literal text with wildcards, never an
@@ -324,7 +324,7 @@ func wordPaths(w string) []string {
 	return out
 }
 
-// forbidden: what no rule may allow (docs/design/outside-content-and-approvals.md). outward holds
+// forbidden: what no rule may allow (docs/architecture.md#standing-approvals). outward holds
 // the assistants' outward scripts, as absolute paths. deep also asks git
 // (its aliases, the clone's hook): not under m.mu.
 func forbidden(req approvalRequest, cwd string, outward []string, deep bool) bool {
@@ -424,7 +424,7 @@ func gitForbidden(words []string, deep bool) bool {
 }
 
 // publicClone: the clone's pre-push hook is the private-words check
-// (docs/design/computers-and-private-words.md), which is put in the clones
+// (docs/architecture.md#computers-and-private-words), which is put in the clones
 // of public repositories.
 func publicClone(dir string) bool {
 	out, err := exec.Command("git", "-C", dir, "rev-parse", "--git-path", "hooks/pre-push").Output()
@@ -976,7 +976,7 @@ func ruleText(r ApprovalRule) string {
 	return b.String()
 }
 
-const approvalsHeader = `# Standing approvals (Agent Workbench, docs/design/outside-content-and-approvals.md): what goes through without
+const approvalsHeader = `# Standing approvals (Agent Workbench): what goes through without
 # asking. Rules only allow; anything else waits for you. Remove a rule (or
 # undo its commit) to take it back. kind = "tool" | "ask" | "routine".
 `
@@ -1017,7 +1017,7 @@ func (m *Manager) AddStandingRule(session, key string) (ApprovalRule, error) {
 		return ApprovalRule{}, err
 	}
 	// Held across the write and the commit: a background run ending now
-	// puts back what it did not commit (docs/design/outside-content-and-approvals.md), this file included.
+	// puts back what it did not commit (docs/architecture.md#background-runs), this file included.
 	m.as.bg.Lock()
 	defer m.as.bg.Unlock()
 	path := filepath.Join(root, filepath.FromSlash(approvalsFile))

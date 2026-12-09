@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-// An assistant's icon (docs/design/assistants.md): one of the page's drawings by name, or a
+// An assistant's icon (docs/architecture.md#files-and-settings): one of the page's drawings by name, or a
 // PNG in its folder that Settings uploaded, square and iconSide pixels.
 
 // builtinIcons are the drawings the page has (web/src/components/

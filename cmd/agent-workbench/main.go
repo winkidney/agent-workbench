@@ -97,7 +97,7 @@ func run() error {
 	if action == "routine" || action == "assistant" || action == "session" {
 		return agentCommand(action, args)
 	}
-	// Agents talking to each other (docs/design/agent-messages.md): ask, tell, reply, sessions.
+	// Agents talking to each other (docs/architecture.md#agent-messages): ask, tell, reply, sessions.
 	if action == "ask" || action == "tell" || action == "reply" || action == "sessions" {
 		return messageCommand(action, args)
 	}

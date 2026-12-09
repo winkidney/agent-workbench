@@ -1,4 +1,4 @@
-// An uploaded icon (docs/design/assistants.md): what the user picks, cut to the square in
+// An uploaded icon (docs/architecture.md#files-and-settings): what the user picks, cut to the square in
 // its middle and scaled to SIDE pixels, as a PNG. The server takes exactly
 // that, so every assistant's image shows at the same size and shape.
 export const ICON_SIDE = 128;

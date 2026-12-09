@@ -28,7 +28,7 @@ import { parseElicitation, type Elicitation } from "./elicitation";
 import { claudeAnswers, codexAnswers } from "./answers";
 
 // allowStanding: approve, and add the exact rule to the standing approvals
-// (docs/design/outside-content-and-approvals.md).
+// (docs/architecture.md#standing-approvals).
 export type Decision =
   "allow" | "allowAlways" | "allowStanding" | "deny" | "cancel";
 // The permission mode an approved Claude plan continues in.
@@ -37,7 +37,7 @@ export type PlanMode = "auto" | "acceptEdits" | "default";
 // Claude Code's own plan choices: each "Yes" also sets how approvals go from
 // then on, and says so (auto-accepting edits still asks before commands). A
 // session that ran in auto mode before planning is offered auto mode again,
-// first, as Claude Code does (docs/design/sessions.md).
+// first, as Claude Code does (docs/architecture.md#engines).
 export function planChoices(resumeAuto: boolean): {
   modes: PlanMode[];
   options: { label: string; hint?: string }[];

@@ -11,7 +11,7 @@ import { api } from "../lib/api";
 import { assistantsChanged, type Assistant } from "../lib/assistants";
 import { ICON_TYPES, squareIcon, uploadIcon } from "./iconUpload";
 
-// Its icon in Settings (docs/design/assistants.md): how it looks, with its agent's badge;
+// Its icon in Settings (docs/architecture.md#files-and-settings): how it looks, with its agent's badge;
 // the built-in drawings to choose from (saved with the other settings);
 // and an image to upload, which takes effect at once.
 export function IconPicker({
