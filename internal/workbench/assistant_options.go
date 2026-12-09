@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -53,7 +54,29 @@ func checkAgentOptions(all map[string]AgentOptions) error {
 // assistantOptions are the settings a new session of the assistant starts
 // with: the saved defaults for its agent, then its own table.
 func (m *Manager) assistantOptions(a Assistant) Options {
-	return mergeOptions(m.newSessionDefaults(a.Agent), a.file.Options[a.Agent].options())
+	return m.assistantOptionsFor(a, a.Agent)
+}
+
+// assistantOptionsFor is assistantOptions for a session on another agent
+// than its default: that agent's saved defaults, then its table.
+func (m *Manager) assistantOptionsFor(a Assistant, agent string) Options {
+	return mergeOptions(m.newSessionDefaults(agent), a.file.Options[agent].options())
+}
+
+// assistantAgent is the agent a session the assistant starts runs on: the
+// one chosen for it, else its default; a chosen one must be one its author
+// made it for.
+func assistantAgent(a Assistant, chosen string) (string, error) {
+	if chosen == "" || chosen == a.Agent {
+		return a.Agent, nil
+	}
+	if !validAgent(chosen) {
+		return "", errors.New("agent must be claude, codex or agy")
+	}
+	if len(a.Agents) > 0 && !inList(a.Agents, chosen) {
+		return "", fmt.Errorf("its author made it for %s", strings.Join(a.Agents, " and "))
+	}
+	return chosen, nil
 }
 
 var tableHeader = regexp.MustCompile(`(?m)^[ \t]*\[`)

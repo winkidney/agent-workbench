@@ -1222,7 +1222,7 @@ function AssistantRow({
           {!a.error && (
             <>
               <div className="row-menu-sep" />
-              <div className="row-menu-label">Agent</div>
+              <div className="row-menu-label">Default agent</div>
               {(["claude", "codex", "agy"] as const).map((v) => (
                 <button
                   key={v}

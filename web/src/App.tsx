@@ -2280,6 +2280,7 @@ export default function App() {
               continues={composing?.continues}
               onView={view}
               onEditSnippets={() => setEditingSnippets(true)}
+              installed={assistantList.installed}
               onCreated={(s) => {
                 setSessions((old) => [s, ...old.filter((x) => x.id !== s.id)]);
                 setComposing(null);

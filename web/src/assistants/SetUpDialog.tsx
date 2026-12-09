@@ -105,8 +105,12 @@ export function SetUpDialog({
             />
           </label>
           <div className="routine-row">
-            <span className="routine-label">Agent</span>
-            <div className="agent-switch" role="radiogroup" aria-label="Agent">
+            <span className="routine-label">Default agent</span>
+            <div
+              className="agent-switch"
+              role="radiogroup"
+              aria-label="Default agent"
+            >
               {(["claude", "codex", "agy"] as Agent[]).map((a) => (
                 <button
                   type="button"

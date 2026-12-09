@@ -170,7 +170,7 @@ export function AssistantsTab({
               />
             </label>
             <div className="routine-row">
-              <span className="routine-label">Agent</span>
+              <span className="routine-label">Default agent</span>
               <AgentChoice value={agent} onChange={setAgent} />
             </div>
             <div className="routine-row">

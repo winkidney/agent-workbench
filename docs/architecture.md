@@ -161,8 +161,8 @@ The interface uses a JSON API under `/api/`. Any other address outside `/assets/
 | `POST /api/local/assistants` | The agents' `assistant new`: `{name, dir, agent, sessions, kind}`, default agent and per-task, never over a folder |
 | `GET/POST /api/local/routines`, `DELETE /api/local/routines/{id}`, `POST /api/local/assistants/{dir}/send`, `POST /api/local/messages`, `GET /api/local/messages/{id}`, `POST /api/local/messages/{id}/reply`, `GET /api/local/targets`, `POST /api/local/sessions`, `GET /api/local/approvals/log`, `GET /api/local/approvals/suggest`, `POST /api/local/assistants/memory`, `GET /api/local/assistants/catalog`, `POST /api/local/assistants/{install,clone,reload}`, `POST /api/local/assistants/{dir}/update` | The `agent-workbench` command's API only ([Security model](#security-model)) |
 | `GET /api/assistants/changes`, `POST /api/assistants/changes/{id}/undo`, `…/retry` | Background runs and their commits (newest 50); revert one; run a failed ingest again |
-| `POST /api/assistants/{dir}/open`, `…/message`, `…/topic` | What to show for an assistant (`{session}` or `{fresh, previous}`); give it a message (`{text, images, files, options?}`: options for a session it starts, over its own); start a new topic |
-| `GET /api/assistants/{dir}/options` | The settings a session it starts would use: Settings → Agents, then its `[options.<agent>]`; `PATCH /api/assistants/{dir}` with `options: {<agent>: {model, effort, mode, permissions}}` replaces that table |
+| `POST /api/assistants/{dir}/open`, `…/message`, `…/topic` | What to show for an assistant (`{session}` or `{fresh, previous}`); give it a message (`{text, images, files, agent?, options?}`: the agent and options for a session it starts, over its default agent and its own options; an agent its author did not list in `agents` is refused); start a new topic |
+| `GET /api/assistants/{dir}/options?agent=` | The settings a session it starts would use, on that agent (else its default agent): Settings → Agents, then its `[options.<agent>]`; `PATCH /api/assistants/{dir}` with `options: {<agent>: {model, effort, mode, permissions}}` replaces that table |
 
 ## Limits
 

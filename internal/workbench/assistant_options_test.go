@@ -72,3 +72,39 @@ func TestAssistantOptions(t *testing.T) {
 		t.Fatalf("codex: %q", got)
 	}
 }
+
+// A request may start its session on another agent than the assistant's
+// default: that agent's table and saved defaults, and only an agent its
+// author made it for.
+func TestAssistantChosenAgent(t *testing.T) {
+	m, _ := fixture(t)
+	root := t.TempDir()
+	_ = m.store.setting("assistants", assistantsSetting{Root: root})
+	writeToml(t, filepath.Join(root, "cr", "assistant.toml"), "name = \"CR\"\nagent = \"claude\"\n\n[options.claude]\nmodel = \"opus\"\n\n[options.codex]\neffort = \"low\"\n")
+	writeToml(t, filepath.Join(root, "only", "assistant.toml"), "name = \"Only\"\nagent = \"claude\"\nagents = [\"claude\"]\n")
+	m.assistantsChanged()
+	_ = m.store.setting("defaults:codex", Options{Model: "gpt-x", Effort: "high"})
+	a, _ := m.assistant("cr")
+	for _, chosen := range []string{"", "claude"} {
+		if got, err := assistantAgent(a, chosen); err != nil || got != "claude" {
+			t.Fatalf("%q: %q %v", chosen, got, err)
+		}
+	}
+	got, err := assistantAgent(a, "codex")
+	if err != nil || got != "codex" {
+		t.Fatalf("codex: %q %v", got, err)
+	}
+	if o := m.assistantOptionsFor(a, "codex"); o.Model != "gpt-x" || o.Effort != "low" {
+		t.Fatalf("codex options: %+v", o)
+	}
+	if _, err := assistantAgent(a, "gemini"); err == nil {
+		t.Fatal("an unknown agent was accepted")
+	}
+	only, _ := m.assistant("only")
+	if _, err := assistantAgent(only, "codex"); err == nil || !strings.Contains(err.Error(), "made it for claude") {
+		t.Fatalf("author's agents: %v", err)
+	}
+	if _, _, err := m.AssistantMessageWith("only", "hi", nil, "", "codex", nil); err == nil {
+		t.Fatal("a message started an agent its author did not list")
+	}
+}

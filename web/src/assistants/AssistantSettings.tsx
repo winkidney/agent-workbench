@@ -218,8 +218,12 @@ export function AssistantSettings({
             />
           </label>
           <div className="routine-row">
-            <span className="routine-label">Agent</span>
-            <div className="agent-switch" role="radiogroup" aria-label="Agent">
+            <span className="routine-label">Default agent</span>
+            <div
+              className="agent-switch"
+              role="radiogroup"
+              aria-label="Default agent"
+            >
               {(["claude", "codex", "agy"] as Agent[]).map((v) => (
                 <button
                   type="button"
@@ -261,7 +265,9 @@ export function AssistantSettings({
             />
             <span className="subtle assistant-settings-hint">
               "Default" follows Settings → Agents. A request can still choose
-              its own; background runs take only the model and effort.
+              its own agent and settings for the session it starts; sessions
+              routines start and background runs use the default agent, and
+              background runs take only the model and effort.
             </span>
           </div>
           <div className="routine-row">

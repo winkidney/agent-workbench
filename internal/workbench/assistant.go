@@ -1630,15 +1630,19 @@ func (m *Manager) NewTopic(dir string) error {
 // that sent it, if any. It returns the session and whether the message
 // waits in its queue.
 func (m *Manager) AssistantMessage(dir, text string, images []string, routine string) (Session, bool, error) {
-	return m.AssistantMessageWith(dir, text, images, routine, nil)
+	return m.AssistantMessageWith(dir, text, images, routine, "", nil)
 }
 
-// AssistantMessageWith is AssistantMessage with the settings chosen for a
-// session it starts, over the assistant's own; a message that joins the
-// ongoing topic keeps that session's.
-func (m *Manager) AssistantMessageWith(dir, text string, images []string, routine string, chosen *Options) (Session, bool, error) {
+// AssistantMessageWith is AssistantMessage with the agent ("" for its
+// default) and settings chosen for a session it starts, over the
+// assistant's own; a message that joins the ongoing topic keeps that
+// session's.
+func (m *Manager) AssistantMessageWith(dir, text string, images []string, routine, agent string, chosen *Options) (Session, bool, error) {
 	a, err := m.assistant(dir)
 	if err != nil {
+		return Session{}, false, err
+	}
+	if agent, err = assistantAgent(a, agent); err != nil {
 		return Session{}, false, err
 	}
 	if !a.Enabled {
@@ -1662,11 +1666,11 @@ func (m *Manager) AssistantMessageWith(dir, text string, images []string, routin
 	} else if label := messageTitleOf(text); label != "" {
 		named = label
 	}
-	options := m.assistantOptions(a)
+	options := m.assistantOptionsFor(a, agent)
 	if chosen != nil {
 		options = mergeOptions(options, *chosen)
 	}
-	s, err := m.createWithMessage(a.Agent, a.Path, "", named, text, images, &options, routine)
+	s, err := m.createWithMessage(agent, a.Path, "", named, text, images, &options, routine)
 	if err != nil {
 		return s, false, err
 	}
@@ -1976,9 +1980,11 @@ func (s *Server) assistantsAPI(w http.ResponseWriter, r *http.Request, rest stri
 		writeJSON(w, map[string]any{"ok": true})
 	case len(parts) == 2 && parts[1] == "message" && r.Method == "POST":
 		var v struct {
-			Text    string
-			Images  []string `json:",omitempty"`
-			Files   []string `json:",omitempty"`
+			Text   string
+			Images []string `json:",omitempty"`
+			Files  []string `json:",omitempty"`
+			// The agent of a session it starts; none for its default.
+			Agent   string   `json:",omitempty"`
 			Options *Options `json:",omitempty"`
 		}
 		if err := decode(w, r, &v); err != nil {
@@ -1995,7 +2001,7 @@ func (s *Server) assistantsAPI(w http.ResponseWriter, r *http.Request, rest stri
 			bad(w, err)
 			return
 		}
-		session, queued, err := m.AssistantMessageWith(parts[0], text, v.Images, "", v.Options)
+		session, queued, err := m.AssistantMessageWith(parts[0], text, v.Images, "", v.Agent, v.Options)
 		if err != nil {
 			bad(w, err)
 			return
@@ -2006,13 +2012,19 @@ func (s *Server) assistantsAPI(w http.ResponseWriter, r *http.Request, rest stri
 			Queued bool `json:"queued,omitempty"`
 		}{session, queued})
 	case len(parts) == 2 && parts[1] == "options" && r.Method == "GET":
-		// What a session it starts now would use (the page's choices start here).
+		// What a session it starts now would use (the page's choices start
+		// here), on ?agent= or its default.
 		a, err := m.assistant(parts[0])
 		if err != nil {
 			bad(w, err)
 			return
 		}
-		writeJSON(w, m.assistantOptions(a))
+		agent, err := assistantAgent(a, r.URL.Query().Get("agent"))
+		if err != nil {
+			bad(w, err)
+			return
+		}
+		writeJSON(w, m.assistantOptionsFor(a, agent))
 	default:
 		http.NotFound(w, r)
 	}

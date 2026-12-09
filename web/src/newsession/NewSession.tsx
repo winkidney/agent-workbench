@@ -23,12 +23,14 @@ import {
 } from "../composer/AttachmentStrip";
 import type { ViewItem } from "../transcript/media";
 import {
+  agentsOf,
   assistantsChanged,
   MAIN_ACTIONS,
   MAIN_STARTERS,
   type Assistant,
 } from "../lib/assistants";
 import { OPTION_KEYS } from "../agentOptions";
+import type { AgentId } from "../lib/agents";
 import { QuickStart } from "../assistants/QuickStart";
 import { AssistantHome } from "../assistants/lazy";
 import { CommandMenu } from "../composer/CommandMenu";
@@ -63,6 +65,7 @@ export function NewSession({
   onCreated,
   onView,
   onEditSnippets,
+  installed,
 }: {
   sessions: Session[];
   workspaces: string[];
@@ -78,6 +81,8 @@ export function NewSession({
   onView?: (items: ViewItem[], index: number) => void;
   // "/snippets" (docs/architecture.md#snippets).
   onEditSnippets?: () => void;
+  // Which agents' programs are installed (an assistant's choices).
+  installed?: Partial<Record<AgentId, boolean>>;
 }) {
   // The assistant's sessions that need the user, named on its card.
   const waiting = useMemo(
@@ -89,11 +94,33 @@ export function NewSession({
     [sessions, prefs, workspaces],
   );
   const saved = remembered();
-  const [chosenAgent, setAgent] = useState<Agent>(saved.agent ?? "claude");
+  // An assistant's request starts on its default agent each time; another
+  // can be chosen for this session (docs/usage.md#assistants).
+  const [agent, setAgent] = useState<Agent>(
+    (assistant?.agent as Agent) || saved.agent || "claude",
+  );
+  // Its default changed while the page is open: start from the new one.
+  const defaultAgent = useRef(assistant?.agent);
+  useEffect(() => {
+    if (!assistant?.agent || assistant.agent === defaultAgent.current) return;
+    defaultAgent.current = assistant.agent;
+    setAgent(assistant.agent as Agent);
+    setOptions({});
+    setStarted(null);
+    setSavedDefault(false);
+  }, [assistant?.agent]);
   const [chosenCwd, setCwd] = useState(
     initialCwd || saved.cwd || recent[0]?.path || "",
   );
-  const agent: Agent = (assistant?.agent || chosenAgent) as Agent;
+  // Why an assistant's request cannot choose an agent, if it cannot.
+  const unavailable = (a: Agent): string | undefined =>
+    !assistant
+      ? undefined
+      : !agentsOf(assistant).includes(a)
+        ? `${assistant.name} is not made for it`
+        : installed?.[a] === false
+          ? "not installed"
+          : undefined;
   const cwd = assistant?.path ?? chosenCwd;
   const [options, setOptions] = useState<Options>({});
   // An assistant's settings as they were loaded, to offer saving changes
@@ -202,6 +229,7 @@ export function NewSession({
         onCreated(
           await api<Session>(`assistants/${assistant.dir}/message`, "POST", {
             text,
+            agent,
             images: images.images.map((a) => a.id),
             files: images.files.map((a) => a.id),
             options,
@@ -354,39 +382,43 @@ export function NewSession({
         />
         <div className="composer-bottom">
           <AddFiles disabled={busy} onFiles={images.add} />
-          {!assistant && (
-            <div className="agent-switch" role="radiogroup" aria-label="Agent">
-              {(["claude", "codex", "agy"] as Agent[]).map((a) => {
-                const name =
-                  a === "claude"
-                    ? "Claude"
-                    : a === "codex"
-                      ? "Codex"
-                      : "Antigravity";
-                return (
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={agent === a}
-                    // Narrow screens show only the icon of agents not chosen.
-                    aria-label={name}
-                    title={name}
-                    key={a}
-                    className={agent === a ? "on" : ""}
-                    disabled={busy}
-                    onClick={() => {
-                      setAgent(a);
-                      setOptions({});
-                      remember({ agent: a });
-                    }}
-                  >
-                    <AgentIcon agent={a} size={16} decorative />
-                    <span className="agent-switch-name">{name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          <div className="agent-switch" role="radiogroup" aria-label="Agent">
+            {(["claude", "codex", "agy"] as Agent[]).map((a) => {
+              const name =
+                a === "claude"
+                  ? "Claude"
+                  : a === "codex"
+                    ? "Codex"
+                    : "Antigravity";
+              const why = agent === a ? undefined : unavailable(a);
+              return (
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={agent === a}
+                  // Narrow screens show only the icon of agents not chosen.
+                  aria-label={name}
+                  title={why ? `${name}: ${why}` : name}
+                  key={a}
+                  className={agent === a ? "on" : ""}
+                  disabled={busy || !!why}
+                  onClick={() => {
+                    if (a === agent) return;
+                    setAgent(a);
+                    setOptions({});
+                    if (assistant) {
+                      // Its settings for that agent load again.
+                      setStarted(null);
+                      setSavedDefault(false);
+                    } else remember({ agent: a });
+                  }}
+                >
+                  <AgentIcon agent={a} size={16} decorative />
+                  <span className="agent-switch-name">{name}</span>
+                </button>
+              );
+            })}
+          </div>
           {assistant ? (
             <NewSessionOptions
               agent={agent}
@@ -396,7 +428,7 @@ export function NewSession({
                 setOptions(o);
                 setSavedDefault(false);
               }}
-              defaultsFrom={`assistants/${assistant.dir}/options`}
+              defaultsFrom={`assistants/${assistant.dir}/options?agent=${agent}`}
               onDefaults={setStarted}
             />
           ) : (
