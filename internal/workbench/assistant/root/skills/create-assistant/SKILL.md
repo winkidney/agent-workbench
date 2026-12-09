@@ -23,7 +23,7 @@ Ask only what you cannot tell from the conversation:
 
 ## 2. Propose it and get approval
 
-Before creating anything, show the plan in a few lines: name and folder, agent, topics, a one-line description, what it can do (capabilities) and a few requests to try (examples) (in `assistant.toml` in English, with a `[translations."<language>"]` table in the user's language when it is 简体中文 or 繁體中文), the procedure's steps, the scripts it needs, its routines (schedule and message; say plainly if a routine runs a command, and whether outside content goes to a background run), the secrets the user will save, and the steps that need approval. Then ask:
+Before creating anything, show the plan in a few lines: name and folder, agent, topics, a one-line description, what it can do (capabilities) and a few requests to try (examples) (in `assistant.toml` in English, with a `[translations."zh-Hans"]` or `[translations."zh-Hant"]` table when the user reads 简体中文 or 繁體中文), the procedure's steps, the scripts it needs, its routines (schedule and message; say plainly if a routine runs a command, and whether outside content goes to a background run), the secrets the user will save, and the steps that need approval. Then ask:
 
 - Claude: AskUserQuestion with the options Approve, Change and Reject.
 - Codex: end your turn with a line that starts `Needs your approval:`.
@@ -60,7 +60,7 @@ It makes the folder from the template, commits it and prints its path. It never 
 
 **Scripts:** Python run with `uv run`, dependencies declared inline (PEP 723), the standard library where it will do. Each has a test (`unittest`, no network, runnable as `uv run tools/test_<name>.py`). A script that a routine runs prints nothing when there is nothing new, so nobody is woken; it prints a clear one-line error and exits non-zero when it cannot work. Scripts only read unless the job is to write, and never send anything to other people.
 
-**Home card:** `description` (one line), `capabilities` (what it can do, a few short items) and `examples` (requests the user can click to start) and `requires` (what it needs from the user, each with the ways it can be given, e.g. "GitHub: the gh CLI signed in, the GitHub MCP server, or an API token in secrets") at the top of `assistant.toml`, in the user's language. The page shows them when the assistant is opened. `ready = false` until setup is done.
+**Home card:** `description` (one line), `capabilities` (what it can do, a few short items) and `examples` (requests the user can click to start) and `requires` (what it needs from the user, each with the ways it can be given, e.g. "GitHub: the gh CLI signed in, the GitHub MCP server, or an API token in secrets") at the top of `assistant.toml`, in English; for a user who reads 简体中文 or 繁體中文, `name`, `description`, `capabilities` and `examples` (not `requires`) again under `[translations."zh-Hans"]` or `[translations."zh-Hant"]`. The page shows them when the assistant is opened. `ready = false` until setup is done.
 
 **Icon:** set `icon` to the built-in drawing closest to its job, and name it in the plan: `mail` (mail), `review` (code review), `video` (videos, a channel), `calendar` (a calendar, schedules), `bell` (alerts, watching releases), `globe` (websites), `chart` (reports, numbers), `book` (notes, a wiki), `chat` (conversations, support), `doc` (writing), `toolbox` (operations, maintenance), or `camera` (the default). The page adds the agent as a badge; the user can upload an image in Settings instead.
 

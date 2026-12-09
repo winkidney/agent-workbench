@@ -10,6 +10,9 @@ repository of assistants, and prints for each session only what the user
 wrote and the agent's last reply, cut to an even share of --max-bytes. Tool calls,
 tool output, thinking and notices are left out, so the digest stays small.
 It reads only and saves nothing: Moss distils it (AGENTS.md, Weekly tidy).
+Then, for each project of those sessions whose docs/adr/ (or doc/adr/,
+docs/decisions/) still holds records that landed (accepted, superseded…), a line `adr <project> <count>`: they
+are to become the project's design pages (docs/design/).
 
   uv run tools/work_digest.py [--days 7] [--max-bytes 40000]
 """
@@ -18,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -148,6 +152,34 @@ def work_session(cwd: str, home: Path, root: Path) -> bool:
     return not (p == root or root in p.parents or str(p).startswith("/tmp") or p == home)
 
 
+# A record that landed says so in its status; one still planned, rejected
+# or without a status (a template, an index) is not counted.
+STATUS = re.compile(r"status\W{0,8}(\w+)", re.IGNORECASE)
+LANDED = {"accepted", "implemented", "done", "landed", "superseded", "deprecated", "amended"}
+ADR_DIRS = ("docs/adr", "doc/adr", "docs/decisions", "adr")
+
+
+def landed_adrs(cwd: str, home: Path) -> tuple[Path, int] | None:
+    """The project around cwd and how many of its ADRs landed."""
+    p = Path(cwd)
+    for d in (p, *p.parents):
+        if d == home or d == d.parent:
+            return None
+        found = [d / a for a in ADR_DIRS if (d / a).is_dir()]
+        if found:
+            n = 0
+            for f in (f for adr in found for f in adr.glob("*.md")):
+                try:
+                    head = f.read_text(encoding="utf-8", errors="replace")[:1500]
+                except OSError:
+                    continue
+                m = STATUS.search(head)
+                if m and m.group(1).lower() in LANDED:
+                    n += 1
+            return (d, n) if n else None
+    return None
+
+
 def digest(home: Path = Path.home(), root: Path = ROOT, days: int = 7, max_bytes: int = 40000,
            now: datetime | None = None) -> str:
     since = ((now or datetime.now(timezone.utc)) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S")
@@ -185,6 +217,12 @@ def digest(home: Path = Path.home(), root: Path = ROOT, days: int = 7, max_bytes
             counts[s.cwd] = counts.get(s.cwd, 0) + 1
         out.append(f"Not shown, {len(rest)} shorter sessions: "
                    + ", ".join(f"{c} ({n})" for c, n in sorted(counts.items())) + "\n")
+    adrs = {}
+    for s in sessions:
+        if (found := landed_adrs(s.cwd, home)) is not None:
+            adrs[found[0]] = found[1]
+    if adrs:
+        out.append("".join(f"adr {d} {n}\n" for d, n in sorted(adrs.items())))
     return "\n".join(out)
 
 

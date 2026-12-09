@@ -100,3 +100,27 @@ def test_old_messages_left_out(tmp_path):
     root.mkdir()
     claude(tmp_path, "-w", "s1", "/w/a", [("user", "hello")])
     assert run(tmp_path, root, days=0) == ""
+
+
+def test_lists_projects_with_landed_adrs(tmp_path, monkeypatch):
+    # The projects are real folders here, in the temporary folder.
+    monkeypatch.setattr(work_digest, "work_session", lambda cwd, home, root: bool(cwd))
+    root = tmp_path / "assistants"
+    root.mkdir()
+    proj = tmp_path / "w" / "proj"
+    (proj / "docs" / "adr").mkdir(parents=True)
+    (proj / "src").mkdir()
+    (proj / "docs" / "adr" / "README.md").write_text("# ADRs\n")
+    (proj / "docs" / "adr" / "0001-a.md").write_text("# 1. Use the parser\n\n- Status: accepted\n")
+    (proj / "docs" / "adr" / "0002-b.md").write_text("# 2. Cache it\n\n## Status\n\nProposed\n")
+    (proj / "docs" / "adr" / "0003-c.md").write_text("# 3. Old parser\n\nStatus: superseded\n")
+    (proj / "docs" / "adr" / "0004-d.md").write_text("# 4. Tabs\n\n- Status: rejected\n")
+    (proj / "docs" / "adr" / "template.md").write_text("# NNNN. Title\n\n## Context\n")
+    planned = tmp_path / "w" / "planned"
+    (planned / "docs" / "adr").mkdir(parents=True)
+    (planned / "docs" / "adr" / "0001-x.md").write_text("- Status: proposed\n")
+    claude(tmp_path, "-p", "s1", str(proj / "src"), [("user", "change the parser")])
+    claude(tmp_path, "-q", "s2", str(planned), [("user", "plan it")])
+    out = run(tmp_path, root)
+    assert f"adr {proj} 2" in out
+    assert f"adr {planned}" not in out
