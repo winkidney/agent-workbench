@@ -73,6 +73,8 @@ type AgentMessage struct {
 	Answered string `json:"answered,omitempty"`
 	// Waiting in a queue the user paused (computed, not stored).
 	Held bool `json:"held,omitempty"`
+	// Sent with --now: steered into the receiver's running turn, if one ran.
+	Now bool `json:"now,omitempty"`
 }
 
 func (s *Store) saveMessage(v AgentMessage) error {
@@ -145,12 +147,15 @@ type AgentMessageRequest struct {
 	To     string `json:"to"`
 	Text   string `json:"text"`
 	Ask    bool   `json:"ask"`
+	// Now: into the receiver's running turn (a steer) rather than after it.
+	Now bool `json:"now,omitempty"`
 }
 
 // AgentMessageResult says where a message went and how far it got.
 type AgentMessageResult struct {
 	Message AgentMessage `json:"message"`
-	// sent | queued | held (in a queue the user paused)
+	// sent | steered (into the running turn) | queued | held (in a queue
+	// the user paused)
 	State string `json:"state"`
 	Ahead int    `json:"ahead,omitempty"`
 }
@@ -166,7 +171,7 @@ func (m *Manager) AgentAsk(req AgentMessageRequest) (AgentMessageResult, error) 
 		return AgentMessageResult{}, fmt.Errorf("the message: at most %d bytes", agentMessageMax)
 	}
 	from, fromOK := m.callerSession(req.Caller)
-	v := AgentMessage{ID: "m-" + token()[:8], Kind: "tell", Text: text, Created: time.Now().UTC().Format(time.RFC3339Nano)}
+	v := AgentMessage{ID: "m-" + token()[:8], Kind: "tell", Text: text, Created: time.Now().UTC().Format(time.RFC3339Nano), Now: req.Now}
 	if req.Ask {
 		v.Kind = "ask"
 	}
@@ -190,15 +195,23 @@ func (m *Manager) AgentAsk(req AgentMessageRequest) (AgentMessageResult, error) 
 		// own rounds); handling the answer to one, it is one more round at
 		// that message's level. A turn of the user's starts again.
 		v.Root = v.ID
-		if parent, answer := m.handlingMessage(from.ID); parent != "" {
-			if p, err := m.store.message(parent); err == nil {
-				v.Depth, v.Rounds, v.Root = p.Depth+1, 0, p.Root
-				if answer {
-					v.Depth, v.Rounds = p.Depth, p.Rounds+1
-				}
-				if v.Root == "" {
-					v.Root = p.ID
-				}
+		// Handling several (messages sent --now into the turn), it counts
+		// from the deepest.
+		for _, h := range m.handlingMessages(from.ID) {
+			p, err := m.store.message(h.id)
+			if err != nil {
+				continue
+			}
+			depth, rounds := p.Depth+1, 0
+			if h.answer {
+				depth, rounds = p.Depth, p.Rounds+1
+			}
+			if v.Root != v.ID && (depth < v.Depth || depth == v.Depth && rounds <= v.Rounds) {
+				continue
+			}
+			v.Depth, v.Rounds, v.Root = depth, rounds, p.Root
+			if v.Root == "" {
+				v.Root = p.ID
 			}
 		}
 		if v.Depth > messageDepthMax {
@@ -321,6 +334,14 @@ func messageHeader(v AgentMessage) string {
 	if v.Kind == "ask" {
 		head += " · reply expected"
 		note = "(Workbench: your last reply in this turn goes back to the sender as your answer, so write it for them. To answer separately or later: \"$AGENT_WORKBENCH_BIN\" reply " + v.ID + " \"…\")"
+		if v.Now {
+			note = "(Workbench: the sender needs this now, so it may reach you in the middle of other work. Answer it first with \"$AGENT_WORKBENCH_BIN\" reply " + v.ID + " \"…\", then carry on with what you were doing; if you do not, your last reply in this turn goes back to the sender as your answer.)"
+		}
+	} else if v.Now {
+		note = "(Workbench: sent now, so it may reach you in the middle of other work: take it into account and carry on. No answer is expected. To answer anyway: \"$AGENT_WORKBENCH_BIN\" reply " + v.ID + " \"…\")"
+	}
+	if v.Now {
+		head += " · now"
 	}
 	return head + "]\n\n" + v.Text + "\n\n" + note
 }
@@ -328,9 +349,20 @@ func messageHeader(v AgentMessage) string {
 func (m *Manager) deliverMessage(v AgentMessage, t messageTarget) (AgentMessageResult, error) {
 	text := messageHeader(v)
 	var sid string
-	var queued bool
+	var queued, steered bool
 	var err error
-	if t.dir != "" {
+	if v.Now && t.dir != "" {
+		// An assistant's ongoing conversation takes it as a session would.
+		if cur := m.assistantTopicNow(t.dir); cur != "" {
+			t = messageTarget{session: cur, label: t.label}
+		}
+	}
+	if v.Now && t.session != "" {
+		sid = t.session
+		var res SteerResult
+		res, err = m.steerWith(sid, text, nil, msgTag+v.ID)
+		queued, steered = res.Queued, res.Steered
+	} else if t.dir != "" {
 		var s Session
 		s, queued, err = m.AssistantMessage(t.dir, text, nil, msgTag+v.ID)
 		sid = s.ID
@@ -346,6 +378,9 @@ func (m *Manager) deliverMessage(v AgentMessage, t messageTarget) (AgentMessageR
 	// on its way (an error here would have the sender send it again).
 	v, _ = m.updateMessage(v.ID, func(x *AgentMessage) { x.ToSession = sid })
 	res := AgentMessageResult{Message: v, State: "sent"}
+	if steered {
+		res.State = "steered"
+	}
 	if queued {
 		res.State = "queued"
 		m.mu.Lock()
@@ -360,21 +395,31 @@ func (m *Manager) deliverMessage(v AgentMessage, t messageTarget) (AgentMessageR
 	return res, nil
 }
 
-// handlingMessage is the message the session's current turn handles, if
-// it handles one, and whether the turn handles its answer (the session
-// asked it) rather than the message itself.
-func (m *Manager) handlingMessage(session string) (id string, answer bool) {
+type handled struct {
+	id     string
+	answer bool
+}
+
+// handlingMessages are the messages the session's current turn handles:
+// the one it was started for, if any, and those sent --now into it; answer
+// says the turn handles the answer to it (the session asked it) rather than
+// the message itself.
+func (m *Manager) handlingMessages(session string) []handled {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if r := m.find(session); r != nil {
-		if id, ok := strings.CutPrefix(r.routineRun, msgTag); ok {
-			return id, false
-		}
-		if id, ok := strings.CutPrefix(r.routineRun, repTag); ok {
-			return id, true
+	r := m.find(session)
+	if r == nil {
+		return nil
+	}
+	var out []handled
+	for _, tag := range append([]string{r.routineRun}, r.steeredTags...) {
+		if id, ok := strings.CutPrefix(tag, msgTag); ok {
+			out = append(out, handled{id, false})
+		} else if id, ok := strings.CutPrefix(tag, repTag); ok {
+			out = append(out, handled{id, true})
 		}
 	}
-	return "", false
+	return out
 }
 
 func (m *Manager) continuousDir(dir string) bool {

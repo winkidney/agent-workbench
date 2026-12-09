@@ -17,8 +17,8 @@ import (
 // Agents asking and telling each other (docs/architecture.md#agent-messages).
 
 const messageUsage = `usage:
-  agent-workbench ask TARGET TEXT [--wait 10m]
-  agent-workbench tell TARGET TEXT
+  agent-workbench ask TARGET TEXT [--now] [--wait 10m]
+  agent-workbench tell TARGET TEXT [--now]
   agent-workbench reply MESSAGE-ID TEXT
   agent-workbench sessions [--all]
 
@@ -29,6 +29,9 @@ message (the receiver's last reply in the turn that handles it, or what it
 sends with reply); --wait instead waits here for it, for a caller with no
 session, such as a terminal.
 tell sends one that needs no answer.
+Both wait for the receiver's current turn to end; --now sends the message
+into that turn instead (a steer), for what it must see or answer now. A
+receiver waiting for the user's approval still gets it after.
 `
 
 func messageCommand(action string, args []string) error {
@@ -44,9 +47,12 @@ func messageCommand(action string, args []string) error {
 	}
 	flags.StringVar(&dataDir, "data-dir", dataDir, "the workbench's data directory")
 	var wait time.Duration
-	var all bool
+	var all, now bool
 	if action == "ask" {
 		flags.DurationVar(&wait, "wait", 0, "wait here for the answer, at most this long")
+	}
+	if action == "ask" || action == "tell" {
+		flags.BoolVar(&now, "now", false, "into the receiver's running turn, not after it")
 	}
 	if action == "sessions" {
 		flags.BoolVar(&all, "all", false, "every session, not only the latest 30")
@@ -122,7 +128,7 @@ func messageCommand(action string, args []string) error {
 		return fmt.Errorf(`%s TARGET "message"`, action)
 	}
 	var res workbench.AgentMessageResult
-	req := workbench.AgentMessageRequest{Caller: c.caller, To: rest[0], Text: strings.Join(rest[1:], " "), Ask: action == "ask"}
+	req := workbench.AgentMessageRequest{Caller: c.caller, To: rest[0], Text: strings.Join(rest[1:], " "), Ask: action == "ask", Now: now}
 	if err := c.call("POST", "messages", req, &res); err != nil {
 		return err
 	}
@@ -132,6 +138,8 @@ func messageCommand(action string, args []string) error {
 		fmt.Printf("Queued for %s (message %s; %d ahead of it).\n", where, res.Message.ID, res.Ahead)
 	case "held":
 		fmt.Printf("Queued for %s (message %s), but its queue is paused: it waits for the user to resume it.\n", where, res.Message.ID)
+	case "steered":
+		fmt.Printf("Sent into %s's current turn (message %s).\n", where, res.Message.ID)
 	default:
 		fmt.Printf("Sent to %s (message %s).\n", where, res.Message.ID)
 	}

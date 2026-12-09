@@ -65,6 +65,13 @@ type runtime struct {
 	// (steer.go), kept with its message to queue again if agy refuses it.
 	agyPrompts []string
 	agySteers  map[string]agySteer
+	// Agents' messages steered into the running turn (steer.go): each is
+	// answered by the end of the turn that took it in, unlike routineRun,
+	// which the turn itself was started for.
+	steeredTags []string
+	// Codex: agents' messages whose turn/steer has not answered yet; set
+	// once the turn ended meanwhile (steer.go).
+	codexSteers map[string]*steerEnd
 	// Claude: what the CLI advertised on system/init (send-now steering).
 	caps map[string]bool
 	// Claude: steered messages, by uuid, that no turn has answered yet.
@@ -1441,6 +1448,9 @@ func (m *Manager) stop(id string, sleep, background bool) error {
 		r.routineRun = ""
 		go m.endTagged(run, r.session.ID, "its session was stopped")
 	}
+	for _, tag := range dropSteered(r) {
+		go m.endTagged(tag, r.session.ID, "its session was stopped")
+	}
 	proc := r.proc
 	r.proc = nil
 	r.ready = false
@@ -1510,6 +1520,9 @@ func (m *Manager) exited(id string, generation int, err error) {
 		} else {
 			go m.routineTurnEnded(run, r.session.ID, true, "the agent stopped before the turn ended", "")
 		}
+	}
+	for _, tag := range dropSteered(r) {
+		go m.messageTurnEnded(tag, r.session.ID, true, "its agent stopped before the turn ended", "")
 	}
 	// An agent's message first in a queue the engine's exit paused goes
 	// on once by itself (the user did not stop it); again only by the user.

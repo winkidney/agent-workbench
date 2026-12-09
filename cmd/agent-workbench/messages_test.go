@@ -93,3 +93,24 @@ func TestTheMailboxStandsInForTheNetwork(t *testing.T) {
 		t.Fatalf("%q", out)
 	}
 }
+
+// --now asks for the receiver's running turn; the command says it went in.
+func TestNowSendsIntoTheRunningTurn(t *testing.T) {
+	var told map[string]any
+	dir := agentServer(t, func(r *http.Request, body map[string]any) any {
+		if r.Method == "POST" && r.URL.Path == "/api/local/messages" {
+			told = body
+			return workbench.AgentMessageResult{Message: workbench.AgentMessage{ID: "m-2", ToLabel: "Mail"}, State: "steered"}
+		}
+		return nil
+	})
+	t.Setenv(workbench.EnvDataDir, dir)
+	t.Setenv(workbench.EnvSession, "claude:me")
+	out := captureStdout(t, func() error { return messageCommand("tell", []string{"mail", "Stop", "the", "send", "--now"}) })
+	if told["now"] != true || told["ask"] != false || told["text"] != "Stop the send" {
+		t.Fatalf("told %v", told)
+	}
+	if !strings.Contains(out, "Sent into Mail's current turn (message m-2).") {
+		t.Fatalf("%q", out)
+	}
+}

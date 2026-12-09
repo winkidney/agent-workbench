@@ -1683,6 +1683,19 @@ func (m *Manager) AssistantMessageWith(dir, text string, images []string, routin
 	return s, false, nil
 }
 
+// assistantTopicNow is the session of a continuous assistant's ongoing
+// topic, "" when it has none (or a new one is due) or the assistant starts
+// a session per request.
+func (m *Manager) assistantTopicNow(dir string) string {
+	a, err := m.assistant(dir)
+	if err != nil || !a.Enabled || a.Sessions != "continuous" {
+		return ""
+	}
+	m.as.topic.Lock()
+	defer m.as.topic.Unlock()
+	return m.currentTopic(a, m.rt.now())
+}
+
 // routineLabelOf is the name a routine's (or the workbench's) message
 // starts with, which titles the session it starts.
 func routineLabelOf(text string) string {

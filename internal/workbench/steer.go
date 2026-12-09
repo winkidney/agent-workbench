@@ -32,6 +32,8 @@ type steered struct {
 	text   string
 	images []string
 	state  string // the CLI's command_lifecycle state: queued, started
+	// The tag of an agent's message (steeredTags).
+	routine string
 }
 
 // Steer sends text into the running turn, or starts a turn when none runs.
@@ -39,6 +41,13 @@ func (m *Manager) Steer(id, text string) (SteerResult, error) { return m.SteerWi
 
 // SteerWith is Steer for a message with images.
 func (m *Manager) SteerWith(id, text string, images []string) (SteerResult, error) {
+	return m.steerWith(id, text, images, "")
+}
+
+// steerWith is SteerWith for a message a tag stands for (an agent's ask or
+// tell, agent_messages.go): steered, the tag waits for the end of the turn
+// that took it in (steeredTags); queued instead, it goes with the message.
+func (m *Manager) steerWith(id, text string, images []string, tag string) (SteerResult, error) {
 	if err := checkMessage(text, images); err != nil {
 		return SteerResult{}, err
 	}
@@ -57,7 +66,7 @@ func (m *Manager) SteerWith(id, text string, images []string) (SteerResult, erro
 	agent, cwd := r.session.Agent, r.session.Cwd
 	m.mu.Unlock()
 	if !running {
-		return m.queueInstead(id, text, images, "")
+		return m.queueInstead(id, text, images, tag, "")
 	}
 	if isCommand(text) {
 		return SteerResult{}, errors.New("commands run after the turn; queue this instead")
@@ -71,16 +80,16 @@ func (m *Manager) SteerWith(id, text string, images []string) (SteerResult, erro
 		return SteerResult{}, err
 	}
 	if agent == "codex" {
-		return m.steerCodex(id, text, prepared, attach, images, pics)
+		return m.steerCodex(id, text, prepared, tag, attach, images, pics)
 	}
 	// Claude's and agy's skills are commands ($name becomes /name).
 	if isCommand(prepared) {
 		return SteerResult{}, errors.New("skills run after the turn; queue this instead")
 	}
 	if agent == "agy" {
-		return m.steerAgy(id, text, prepared, images, pics)
+		return m.steerAgy(id, text, prepared, tag, images, pics)
 	}
-	return m.steerClaude(id, text, prepared, images, pics)
+	return m.steerClaude(id, text, prepared, tag, images, pics)
 }
 
 func isCommand(text string) bool {
@@ -90,8 +99,8 @@ func isCommand(text string) bool {
 
 // queueInstead hands the message to the workbench queue, which sends it at
 // once when no turn runs.
-func (m *Manager) queueInstead(id, text string, images []string, reason string) (SteerResult, error) {
-	queued, err := m.EnqueueWith(id, text, images)
+func (m *Manager) queueInstead(id, text string, images []string, tag, reason string) (SteerResult, error) {
+	queued, err := m.enqueue(id, text, images, tag)
 	if err != nil {
 		return SteerResult{}, err
 	}
@@ -99,6 +108,42 @@ func (m *Manager) queueInstead(id, text string, images []string, reason string) 
 		reason = ""
 	}
 	return SteerResult{Queued: queued, Sent: !queued, Reason: reason}, nil
+}
+
+// steeredTag: a tagged message went into the running turn (m.mu held).
+func (m *Manager) steeredTag(r *runtime, tag string) {
+	if tag == "" {
+		return
+	}
+	r.steeredTags = append(r.steeredTags, tag)
+	go m.messageStarted(tag)
+}
+
+// unsteeredTag: it did not reach the turn after all (m.mu held).
+func unsteeredTag(r *runtime, tag string) {
+	if tag != "" {
+		r.steeredTags = slices.DeleteFunc(r.steeredTags, func(t string) bool { return t == tag })
+	}
+}
+
+// steerEnd is how the turn a Codex steer went into ended before turn/steer
+// answered: the message is answered with it once Codex confirms it took it.
+type steerEnd struct {
+	failed        bool
+	reason, reply string
+}
+
+// dropSteered takes the agents' messages steered into the session's turn,
+// Codex steers not confirmed yet included, for the caller to end (m.mu held).
+func dropSteered(r *runtime) []string {
+	tags := slices.Clone(r.steeredTags)
+	for tag := range r.codexSteers {
+		if !slices.Contains(tags, tag) {
+			tags = append(tags, tag)
+		}
+	}
+	r.steeredTags, r.codexSteers = nil, nil
+	return tags
 }
 
 // steerable reports whether the session's turn can take a message now, or
@@ -114,7 +159,7 @@ func (m *Manager) steerable(id string) (r *runtime, reason string) {
 	return r, ""
 }
 
-func (m *Manager) steerCodex(id, text, prepared string, attach []Skill, images []string, pics []pasted) (SteerResult, error) {
+func (m *Manager) steerCodex(id, text, prepared, tag string, attach []Skill, images []string, pics []pasted) (SteerResult, error) {
 	// turn/steer names the active turn, known once turn/started arrives.
 	deadline := time.Now().Add(2 * time.Second)
 	var turnID, native string
@@ -123,25 +168,59 @@ func (m *Manager) steerCodex(id, text, prepared string, attach []Skill, images [
 		r, reason := m.steerable(id)
 		if reason != "" {
 			m.mu.Unlock()
-			return m.queueInstead(id, text, images, reason)
+			return m.queueInstead(id, text, images, tag, reason)
 		}
 		turnID, native = r.turnID, r.session.NativeID
 		if turnID != "" {
 			// Shown at once, as a sent message is; Codex's own item replaces it.
 			m.emit(r.session.ID, "user", userShown(prepared, pics, map[string]any{"steered": true}))
+			if tag != "" {
+				// Started once Codex takes it (below).
+				r.steeredTags = append(r.steeredTags, tag)
+				if r.codexSteers == nil {
+					r.codexSteers = map[string]*steerEnd{}
+				}
+				r.codexSteers[tag] = nil
+			}
 			m.mu.Unlock()
 			break
 		}
 		m.mu.Unlock()
 		if time.Now().After(deadline) {
-			return m.queueInstead(id, text, images, "the turn has not started yet")
+			return m.queueInstead(id, text, images, tag, "the turn has not started yet")
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	input := codexInput(attach, prepared, pics)
-	if _, err := m.rpc(id, "turn/steer", map[string]any{"threadId": native, "input": input, "expectedTurnId": turnID}); err != nil {
+	_, err := m.rpc(id, "turn/steer", map[string]any{"threadId": native, "input": input, "expectedTurnId": turnID})
+	// The turn may have ended, or the session stopped, while Codex had not
+	// answered: turnEnded keeps how it ended for the message (codexSteers);
+	// a stop ended the message already.
+	var end *steerEnd
+	inFlight := false
+	m.mu.Lock()
+	if r := m.find(id); r != nil && tag != "" {
+		end, inFlight = r.codexSteers[tag]
+		delete(r.codexSteers, tag)
+		if err != nil {
+			unsteeredTag(r, tag)
+		}
+	}
+	m.mu.Unlock()
+	if err != nil {
 		m.retract(id, prepared)
-		return m.queueInstead(id, text, images, "Codex did not take it ("+err.Error()+")")
+		if tag != "" && !inFlight {
+			return SteerResult{}, errors.New("its session stopped")
+		}
+		return m.queueInstead(id, text, images, tag, "Codex did not take it ("+err.Error()+")")
+	}
+	if inFlight {
+		go func() {
+			m.messageStarted(tag)
+			if end != nil {
+				m.messageTurnEnded(tag, id, end.failed, end.reason, end.reply)
+			}
+		}()
 	}
 	// A message into the turn answers (or sets aside) Codex's async questions.
 	m.mu.Lock()
@@ -176,6 +255,7 @@ func (m *Manager) agyPromptSettled(r *runtime, id string, v map[string]any) bool
 	steer, isSteer := r.agySteers[id]
 	delete(r.agySteers, id)
 	if isSteer && v["error"] != nil {
+		unsteeredTag(r, steer.item.Routine)
 		m.emit(r.session.ID, "retract", map[string]any{"text": steer.shown})
 		r.queue = append([]queued{steer.item}, r.queue...)
 		m.emitQueue(r)
@@ -208,7 +288,7 @@ func rpcErrorText(e any) string {
 // takes it in at its next step (a running tool finishes first), answers the
 // earlier prompt at once with end_turn, and ends the turn with this one's
 // answer (agyPromptSettled).
-func (m *Manager) steerAgy(id, text, prepared string, images []string, pics []pasted) (SteerResult, error) {
+func (m *Manager) steerAgy(id, text, prepared, tag string, images []string, pics []pasted) (SteerResult, error) {
 	m.mu.Lock()
 	r, reason := m.steerable(id)
 	if reason == "" && len(r.agyPrompts) == 0 {
@@ -216,14 +296,15 @@ func (m *Manager) steerAgy(id, text, prepared string, images []string, pics []pa
 	}
 	if reason != "" {
 		m.mu.Unlock()
-		return m.queueInstead(id, text, images, reason)
+		return m.queueInstead(id, text, images, tag, reason)
 	}
 	prompt := "turn:" + token()
 	r.agyPrompts = append(r.agyPrompts, prompt)
 	if r.agySteers == nil {
 		r.agySteers = map[string]agySteer{}
 	}
-	r.agySteers[prompt] = agySteer{item: queued{ID: token()[:12], Text: text, Images: images}, shown: prepared}
+	r.agySteers[prompt] = agySteer{item: queued{ID: token()[:12], Text: text, Images: images, Routine: tag}, shown: prepared}
+	m.steeredTag(r, tag)
 	m.emit(r.session.ID, "user", userShown(prepared, pics, map[string]any{"steered": true}))
 	err := r.proc.Input(map[string]any{
 		"jsonrpc": "2.0",
@@ -237,9 +318,10 @@ func (m *Manager) steerAgy(id, text, prepared string, images []string, pics []pa
 	if err != nil {
 		r.agyPrompts = r.agyPrompts[:len(r.agyPrompts)-1]
 		delete(r.agySteers, prompt)
+		unsteeredTag(r, tag)
 		m.mu.Unlock()
 		m.retract(id, prepared)
-		return m.queueInstead(id, text, images, "Antigravity did not take it ("+err.Error()+")")
+		return m.queueInstead(id, text, images, tag, "Antigravity did not take it ("+err.Error()+")")
 	}
 	userActed(r)
 	m.syncAttention(r)
@@ -247,24 +329,26 @@ func (m *Manager) steerAgy(id, text, prepared string, images []string, pics []pa
 	return SteerResult{Steered: true}, nil
 }
 
-func (m *Manager) steerClaude(id, text, prepared string, images []string, pics []pasted) (SteerResult, error) {
+func (m *Manager) steerClaude(id, text, prepared, tag string, images []string, pics []pasted) (SteerResult, error) {
 	m.mu.Lock()
 	r, reason := m.steerable(id)
 	if reason != "" {
 		m.mu.Unlock()
-		return m.queueInstead(id, text, images, reason)
+		return m.queueInstead(id, text, images, tag, reason)
 	}
 	u := uuid.NewString()
 	if r.steering == nil {
 		r.steering = map[string]*steered{}
 	}
-	r.steering[u] = &steered{text: prepared, images: images}
+	r.steering[u] = &steered{text: prepared, images: images, routine: tag}
+	m.steeredTag(r, tag)
 	// Claude does not echo the message on its stream; history shows it later.
 	// The uuid lets the page offer send-now while it waits.
 	m.emit(r.session.ID, "user", userShown(prepared, pics, map[string]any{"steered": true, "uuid": u, "sendNow": r.caps["interrupt_send_now_v1"]}))
 	err := r.proc.Input(map[string]any{"type": "user", "uuid": u, "message": map[string]any{"role": "user", "content": claudeContent(prepared, pics)}, "parent_tool_use_id": nil, "session_id": r.session.NativeID})
 	if err != nil {
 		delete(r.steering, u)
+		unsteeredTag(r, tag)
 	}
 	m.mu.Unlock()
 	if err != nil {
@@ -326,7 +410,8 @@ func (m *Manager) claudeLifecycle(r *runtime, v map[string]any) {
 		delete(r.steering, u)
 	case "cancelled":
 		delete(r.steering, u)
-		r.queue = append([]queued{{ID: token()[:12], Text: s.text, Images: s.images}}, r.queue...)
+		unsteeredTag(r, s.routine)
+		r.queue = append([]queued{{ID: token()[:12], Text: s.text, Images: s.images, Routine: s.routine}}, r.queue...)
 		r.queuePaused = true
 		m.emitQueue(r)
 	default:
@@ -384,4 +469,15 @@ func (m *Manager) SteerQueued(id, qid string) (SteerResult, error) {
 		m.mu.Unlock()
 	}
 	return res, err
+}
+
+// claudeSteerWaiting: the tagged message is a Claude steer the CLI holds
+// and has not taken into a turn yet (m.mu held).
+func claudeSteerWaiting(r *runtime, tag string) bool {
+	for _, s := range r.steering {
+		if s.routine == tag && s.state != "started" {
+			return true
+		}
+	}
+	return false
 }

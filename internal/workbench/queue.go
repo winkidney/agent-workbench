@@ -82,14 +82,32 @@ func (m *Manager) turnEnded(r *runtime, failed bool) {
 		cwd := r.session.Cwd
 		go m.assistantTurnEnded(id, cwd, used, window)
 	}
+	reason := ""
+	if failed {
+		reason = "the turn failed"
+	} else if interrupted {
+		reason = "the turn was interrupted"
+	}
+	// Agents' messages steered into this turn: its last reply answers them,
+	// unless they reply themselves. A Claude steer the CLI has not taken in
+	// yet waits for the turn that takes it.
+	if len(r.steeredTags) > 0 {
+		var keep []string
+		for _, tag := range r.steeredTags {
+			if claudeSteerWaiting(r, tag) {
+				keep = append(keep, tag)
+				continue
+			}
+			if end, ok := r.codexSteers[tag]; ok && end == nil {
+				r.codexSteers[tag] = &steerEnd{failed || interrupted, reason, r.reply}
+				continue
+			}
+			go m.messageTurnEnded(tag, id, failed || interrupted, reason, r.reply)
+		}
+		r.steeredTags = keep
+	}
 	if run := r.routineRun; run != "" {
 		r.routineRun = ""
-		reason := ""
-		if failed {
-			reason = "the turn failed"
-		} else if interrupted {
-			reason = "the turn was interrupted"
-		}
 		reply := r.reply
 		if strings.HasPrefix(run, msgTag) || strings.HasPrefix(run, repTag) {
 			go m.messageTurnEnded(run, id, failed || interrupted, reason, reply)
