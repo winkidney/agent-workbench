@@ -230,6 +230,31 @@ describe("agy transcript adapter", () => {
     expect(blocksOf(merged!).map((b) => b.kind)).toEqual(["user", "assistant"]);
   });
 
+  it("keeps the steered mark when agy echoes a steered message", () => {
+    const s = applyEvents(
+      emptyState(),
+      [
+        ev(1, "user", { text: "Change course", steered: true }),
+        ev(2, "native", {
+          jsonrpc: "2.0",
+          method: "session/update",
+          params: {
+            sessionId: "conv-1",
+            update: {
+              sessionUpdate: "user_message_chunk",
+              content: { type: "text", text: "Change course" },
+            },
+          },
+        }),
+      ],
+      { agent: "agy", history: false },
+    );
+    const users = blocksOf(s).filter((b) => b.kind === "user");
+    expect(users.map((b) => [b.text, b.steered])).toEqual([
+      ["Change course", true],
+    ]);
+  });
+
   it("shows a handed-back plan, pending only while the server waits on it", () => {
     const handback = (seq: number, id: string) =>
       ev(seq, "native", {

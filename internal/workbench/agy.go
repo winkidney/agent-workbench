@@ -344,6 +344,10 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 			}
 			return
 		case strings.HasPrefix(id, "turn:"):
+			if !m.agyPromptSettled(r, id, v) {
+				return
+			}
+			r.agyPrompts, r.agySteers = nil, nil
 			r.agyDeltaChan = ""
 			m.flushDelta(r)
 			failed := false

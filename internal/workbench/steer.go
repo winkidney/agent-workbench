@@ -2,6 +2,8 @@ package workbench
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,14 +70,15 @@ func (m *Manager) SteerWith(id, text string, images []string) (SteerResult, erro
 	if err != nil {
 		return SteerResult{}, err
 	}
-	switch agent {
-	case "codex":
+	if agent == "codex" {
 		return m.steerCodex(id, text, prepared, attach, images, pics)
-	case "agy":
-		return m.queueInstead(id, text, images, "Antigravity queues messages until the current turn finishes")
 	}
+	// Claude's and agy's skills are commands ($name becomes /name).
 	if isCommand(prepared) {
 		return SteerResult{}, errors.New("skills run after the turn; queue this instead")
+	}
+	if agent == "agy" {
+		return m.steerAgy(id, text, prepared, images, pics)
 	}
 	return m.steerClaude(id, text, prepared, images, pics)
 }
@@ -146,6 +149,100 @@ func (m *Manager) steerCodex(id, text, prepared string, attach []Skill, images [
 		userActed(r)
 		m.syncAttention(r)
 	}
+	m.mu.Unlock()
+	return SteerResult{Steered: true}, nil
+}
+
+// agySteer is a message steered into an agy turn: as it goes back to the
+// queue if agy refuses it, and as the page shows it.
+type agySteer struct {
+	item  queued
+	shown string
+}
+
+// agyPromptSettled takes agy's answer to one of the turn's session/prompt
+// requests and says whether it ends the turn (m.mu held). An earlier prompt
+// a steer took over answers end_turn at once: the turn goes on. A steer agy
+// refused (it does while a permission request or question waits) goes back
+// to the front of the queue. An answer to no prompt of this turn is late
+// and ignored: it must not end the turn again (and send the next queued
+// message twice). A running turn that knows no prompt ends as before.
+func (m *Manager) agyPromptSettled(r *runtime, id string, v map[string]any) bool {
+	at := slices.Index(r.agyPrompts, id)
+	if at < 0 {
+		return len(r.agyPrompts) == 0 && r.turn
+	}
+	r.agyPrompts = slices.Delete(r.agyPrompts, at, at+1)
+	steer, isSteer := r.agySteers[id]
+	delete(r.agySteers, id)
+	if isSteer && v["error"] != nil {
+		m.emit(r.session.ID, "retract", map[string]any{"text": steer.shown})
+		r.queue = append([]queued{steer.item}, r.queue...)
+		m.emitQueue(r)
+		m.emit(r.session.ID, "error", map[string]any{"message": "Antigravity did not take the message sent during its turn (" + rpcErrorText(v["error"]) + "); it waits in the queue."})
+		// The turn it was sent into still runs.
+		if len(r.agyPrompts) > 0 {
+			return false
+		}
+		return true
+	}
+	if at < len(r.agyPrompts) {
+		// Taken over by a later prompt: what it used so far still counts.
+		if v["error"] == nil {
+			m.recordAgyTurnUsageLocked(r, obj(obj(v["result"])["usage"]))
+		}
+		return false
+	}
+	return true
+}
+
+// rpcErrorText is a JSON-RPC error as one line.
+func rpcErrorText(e any) string {
+	if msg := str(obj(e)["message"]); msg != "" {
+		return msg
+	}
+	return fmt.Sprint(e)
+}
+
+// steerAgy sends the message as another session/prompt while one runs: agy
+// takes it in at its next step (a running tool finishes first), answers the
+// earlier prompt at once with end_turn, and ends the turn with this one's
+// answer (agyPromptSettled).
+func (m *Manager) steerAgy(id, text, prepared string, images []string, pics []pasted) (SteerResult, error) {
+	m.mu.Lock()
+	r, reason := m.steerable(id)
+	if reason == "" && len(r.agyPrompts) == 0 {
+		reason = "the turn has not started yet"
+	}
+	if reason != "" {
+		m.mu.Unlock()
+		return m.queueInstead(id, text, images, reason)
+	}
+	prompt := "turn:" + token()
+	r.agyPrompts = append(r.agyPrompts, prompt)
+	if r.agySteers == nil {
+		r.agySteers = map[string]agySteer{}
+	}
+	r.agySteers[prompt] = agySteer{item: queued{ID: token()[:12], Text: text, Images: images}, shown: prepared}
+	m.emit(r.session.ID, "user", userShown(prepared, pics, map[string]any{"steered": true}))
+	err := r.proc.Input(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      prompt,
+		"method":  "session/prompt",
+		"params": map[string]any{
+			"sessionId": r.session.NativeID,
+			"prompt":    agyPromptBlocks(prepared, pics),
+		},
+	})
+	if err != nil {
+		r.agyPrompts = r.agyPrompts[:len(r.agyPrompts)-1]
+		delete(r.agySteers, prompt)
+		m.mu.Unlock()
+		m.retract(id, prepared)
+		return m.queueInstead(id, text, images, "Antigravity did not take it ("+err.Error()+")")
+	}
+	userActed(r)
+	m.syncAttention(r)
 	m.mu.Unlock()
 	return SteerResult{Steered: true}, nil
 }

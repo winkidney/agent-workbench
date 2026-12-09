@@ -39,7 +39,7 @@ The title comes from the first message until the CLI names the session; rename i
 **Steering.** A message sent during a turn goes into that turn and is marked *Steered*:
 - **Codex** adds it to the active turn (`turn/steer`); the model reads it at its next step. A reply Codex was writing at that moment is dropped (it keeps no record of it): the page stops it, keeps what was written, dimmed, and says *Cut off: a new message came in and Codex dropped this reply*. A refresh shows Codex's record, which does not have it. An agent's `ask` delivered into the turn does the same.
 - **Claude** takes it in at its next step, after the current tool call, without interrupting, exactly as pressing Enter in Claude Code's terminal UI does. If the turn finishes first, the message runs right after it. While it waits it shows **Send now**, Claude Code's own send-now (Ctrl+X Ctrl+S): a running tool moves to the background, or the reply in progress stops, and the message is handled at once.
-- **Antigravity** cannot take a message during a turn (ACP has no steering), so it is queued and sent when the turn ends; the page says so.
+- **Antigravity** takes a message during a turn at its next step: a tool that is running finishes first, then agy reads the message and carries on from it, in the same turn. While agy waits for your approval or an answer, the message is queued instead; if agy refuses it, it goes back to the front of the queue and is sent after the turn (a turn that fails or is stopped pauses the queue instead), and the conversation says so. Commands and skills are always queued.
 
 Commands (`/…`) cannot steer; they run after the turn. If an approval is pending, a steered message is queued instead and the reason is shown.
 

@@ -862,6 +862,10 @@ func TestAgyDeltaSegmentItemIDs(t *testing.T) {
 	upd(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "t2"}})
 	upd(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "tc-1", "name": "read_file", "status": "in_progress"})
 	upd(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "t3"}})
+	// The turn these updates belong to (started without a tracked prompt).
+	m.mu.Lock()
+	m.find(sid).turn = true
+	m.mu.Unlock()
 	m.receive(sid, gen, map[string]any{"jsonrpc": "2.0", "id": "turn:1", "result": map[string]any{"stopReason": "end_turn"}})
 
 	rows, err := m.store.db.Query(`SELECT data FROM events WHERE session=? AND kind='delta' ORDER BY seq`, sid)

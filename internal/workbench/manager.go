@@ -60,6 +60,11 @@ type runtime struct {
 	interrupted           bool
 	// agy: a plan handed back this turn, a goal cancel sent (agy_markers.go).
 	agyPlanHandedBack, agyGoalCancelling bool
+	// agy: the turn's session/prompt requests not answered yet, in the order
+	// sent; the last one's answer ends the turn. A steer is another prompt
+	// (steer.go), kept with its message to queue again if agy refuses it.
+	agyPrompts []string
+	agySteers  map[string]agySteer
 	// Claude: what the CLI advertised on system/init (send-now steering).
 	caps map[string]bool
 	// Claude: steered messages, by uuid, that no turn has answered yet.
@@ -568,9 +573,11 @@ func (m *Manager) send(id, text string, images []string, routine string) error {
 				v = request
 			case "agy":
 				m.agyGoalSending(r, text)
+				prompt := "turn:" + token()
+				r.agyPrompts, r.agySteers = []string{prompt}, nil
 				v = map[string]any{
 					"jsonrpc": "2.0",
-					"id":      "turn:" + token(),
+					"id":      prompt,
 					"method":  "session/prompt",
 					"params": map[string]any{
 						"sessionId": r.session.NativeID,
