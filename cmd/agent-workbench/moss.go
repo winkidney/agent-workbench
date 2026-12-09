@@ -12,7 +12,7 @@ import (
 )
 
 // mossCommand: `moss export --to REPO [--from ~/assistants]` copies the
-// user's Moss definition (ADR 0016) into an agent-workbench checkout.
+// user's Moss definition (docs/design/moss-and-memory.md) into an agent-workbench checkout.
 func mossCommand(args []string) error {
 	if len(args) == 0 || args[0] != "export" {
 		return errors.New("usage: agent-workbench moss export --to AGENT_WORKBENCH_CHECKOUT [--from ~/assistants]")

@@ -4,7 +4,7 @@
 
 // The live update stream: first connecting, open, or retrying after it
 // dropped. It is never left closed: the page always connects again
-// (ADR 0001).
+// (docs/design/sessions.md).
 export type Live = "connecting" | "open" | "reconnecting";
 
 export type FooterConnection = {

@@ -2594,7 +2594,7 @@ textarea {
   border-top: 1px solid var(--border);
 }
 /* The right panel's heading, the same for the Outputs and the side chat:
-   48px, an icon, the name, then ghost icon buttons (ADR 0024). */
+   48px, an icon, the name, then ghost icon buttons (docs/design/side-chat.md). */
 .panel-header {
   display: flex;
   align-items: center;
@@ -2902,7 +2902,7 @@ textarea {
   margin-top: 12px;
   font-size: 12.5px;
 }
-/* Install and restart (ADR 0028): the sessions a restart touches, and
+/* Install and restart (docs/design/this-computer.md): the sessions a restart touches, and
    how the last update went. */
 .about-update-confirm {
   margin-top: 10px;
@@ -6076,7 +6076,7 @@ body.resizing iframe {
   border-bottom: 1px solid var(--border);
 }
 
-/* Side chat: in the right panel, in place of the Outputs (ADR 0024), and
+/* Side chat: in the right panel, in place of the Outputs (docs/design/side-chat.md), and
    drawn like it — the panel heading, the main composer, theme tokens only. */
 .side-chat {
   display: flex;
@@ -6204,7 +6204,7 @@ body.resizing iframe {
 .routine-dialog h2 {
   margin: 4px 0 14px;
 }
-/* "/snippets" (ADR 0035): the preview panel's editor, in a dialog. */
+/* "/snippets" (docs/design/composer.md): the preview panel's editor, in a dialog. */
 .modal.snippets-dialog {
   display: flex;
   flex-direction: column;
@@ -6844,7 +6844,7 @@ span.heartbeat.compact {
   letter-spacing: 0;
   text-transform: none;
 }
-/* An assistant's home card (assistants/AssistantHome.tsx; ADR 0015). */
+/* An assistant's home card (assistants/AssistantHome.tsx; docs/design/assistants.md). */
 .assistant-home {
   display: flex;
   flex-direction: column;
@@ -6955,7 +6955,7 @@ span.heartbeat.compact {
 .assistant-home-running {
   flex-wrap: wrap;
 }
-/* Runs waiting for the assistant's other routine work (ADR 0027): the
+/* Runs waiting for the assistant's other routine work (docs/design/routines.md): the
    routine they wait for opens its session. */
 .assistant-home-held {
   flex-wrap: wrap;
@@ -6970,7 +6970,7 @@ span.heartbeat.compact {
   text-underline-offset: 2px;
   cursor: pointer;
 }
-/* The preview a waiting routine names, read before Approve (ADR 0023). */
+/* The preview a waiting routine names, read before Approve (docs/design/routines.md). */
 .assistant-home-preview {
   flex-basis: 100%;
   max-height: 50vh;
@@ -7083,7 +7083,7 @@ span.heartbeat.compact {
 .assistant-running {
   margin-right: 4px;
 }
-/* An assistant row with routine runs waiting for approval (ADR 0021). */
+/* An assistant row with routine runs waiting for approval (docs/design/outside-content-and-approvals.md). */
 .assistant-waiting {
   display: inline-flex;
   align-items: center;
@@ -7093,7 +7093,7 @@ span.heartbeat.compact {
   font-variant-numeric: tabular-nums;
 }
 
-/* An assistant's icon (ADR 0030): square, with its agent as a badge in the
+/* An assistant's icon (docs/design/assistants.md): square, with its agent as a badge in the
    bottom-right corner, ringed in the background so it reads on any icon. */
 .assistant-icon {
   position: relative;
@@ -7181,7 +7181,7 @@ span.heartbeat.compact {
   font-size: 12px;
 }
 
-/* Assistants from a catalog (ADR 0031). */
+/* Assistants from a catalog (docs/design/assistants.md). */
 .catalog-bar,
 .catalog-install-row {
   display: flex;

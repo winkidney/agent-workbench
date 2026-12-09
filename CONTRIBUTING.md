@@ -48,6 +48,12 @@ Optional acceptance scripts in `scripts/` use real agents or the real service:
 
 [docs/verification.md](docs/verification.md) records how each feature was verified.
 
+## Design docs
+
+- [docs/design](docs/design/README.md) says how the workbench behaves now and why, one page per topic. Change the page in the same commit as the behaviour, rewriting what is no longer true; git keeps the history.
+- An ADR ([docs/adr](docs/adr/README.md)) is written only while a larger change is planned: the options, the choice and its cost, status `proposed`. When the change has landed, its facts go into the design pages and the ADR is deleted.
+- Code comments point at a design page (`docs/design/<topic>.md`), never at an ADR.
+
 ## Style
 
 - Go: `gofmt`; short, domain-named packages.

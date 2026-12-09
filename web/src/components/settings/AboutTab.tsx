@@ -107,7 +107,7 @@ export function AboutTab({ active }: { active: boolean }) {
   const [checking, setChecking] = useState(false);
   const [updateError, setUpdateError] = useState("");
   const [copied, setCopied] = useState(false);
-  // Install and restart (ADR 0028): the release being installed, and the
+  // Install and restart (docs/design/this-computer.md): the release being installed, and the
   // sessions to confirm a restart over.
   const [installing, setInstalling] = useState("");
   const [confirm, setConfirm] = useState<Busy[] | null>(null);

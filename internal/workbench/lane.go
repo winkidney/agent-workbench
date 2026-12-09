@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// An assistant's routine work takes turns (ADR 0027). A routine run that
+// An assistant's routine work takes turns (docs/design/routines.md). A routine run that
 // hands work to an assistant (a session or a background run) holds that
 // assistant's lane from when it is sent until it ends; a memory update
 // holds it while it runs. Work that arrives meanwhile is held, and when the

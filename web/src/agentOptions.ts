@@ -6,7 +6,7 @@ export type Options = {
   permissions?: string;
 };
 // The settings a new session starts with that an assistant can keep as its
-// own (ADR 0017); speed stays per session.
+// own (docs/design/assistants.md); speed stays per session.
 export const OPTION_KEYS = ["model", "effort", "mode", "permissions"] as const;
 export type OptionItem = { value: string; label: string; disabled?: boolean };
 export type ModelRef = {

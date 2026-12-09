@@ -14,7 +14,7 @@ import (
 // CLI's stdout, and as a line of its transcript (JSONL). A subagent's report
 // is a task_notification live, and a queued_command attachment or a user
 // record in the transcript. claudeView reads both into one record for the
-// page (ADR 0025), so the live view and history show the same thing under
+// page (docs/design/sessions.md), so the live view and history show the same thing under
 // the same key, and the turn's record can replace the live view
 // (transcript/reducer.ts reconcile).
 //
@@ -244,7 +244,7 @@ func userText(content any) string {
 
 // claudeLiveKnown: the live record types the page shows or deliberately
 // leaves out. Another type is logged once, so a new record shape from the
-// CLI is noticed rather than lost (ADR 0025).
+// CLI is noticed rather than lost (docs/design/sessions.md).
 var claudeLiveKnown = map[string]bool{
 	"assistant": true, "user": true, "result": true,
 	"control_request": true, "control_response": true, "control_cancel_request": true,

@@ -1,4 +1,4 @@
-// "%" in the composer (ADR 0032): send the message to another session or an
+// "%" in the composer (docs/design/agent-messages.md): send the message to another session or an
 // assistant ("%moss …"), or have the current agent ask it and carry on with
 // its answer ("%%moss …"). "%" only counts at the start of a word, so "60%"
 // and "%20" in a link stay text; a full-width "％" counts too (Chinese

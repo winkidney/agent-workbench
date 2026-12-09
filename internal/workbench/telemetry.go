@@ -561,7 +561,7 @@ func (m *Manager) Telemetry(id string) Telemetry {
 		t.Suggestion = suggestionOf(r)
 	}
 	m.mu.Unlock()
-	// Asks to other agents it waits for (ADR 0032), with Open on the
+	// Asks to other agents it waits for (docs/design/agent-messages.md), with Open on the
 	// session that has it.
 	for _, a := range m.PendingAsks(id) {
 		v, _ := m.AgentMessageNow(a.ID)

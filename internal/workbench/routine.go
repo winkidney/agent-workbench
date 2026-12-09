@@ -22,7 +22,7 @@ import (
 )
 
 // Routines are messages and commands the workbench runs on a schedule
-// (ADR 0009). A routine sends a message to a session, runs a command, or
+// (docs/design/routines.md). A routine sends a message to a session, runs a command, or
 // runs a command and hands what it printed to a session. They are not the
 // agents' own timers (schedule.go), which live inside an engine process.
 
@@ -50,7 +50,7 @@ type RoutineTarget struct {
 	Session string `json:"session,omitempty"`
 	// assistant: its folder name (assistant.go).
 	Assistant string `json:"assistant,omitempty"`
-	// assistant: hand it to a background run (ADR 0011), not a session.
+	// assistant: hand it to a background run (docs/design/moss-and-memory.md), not a session.
 	Background bool     `json:"background,omitempty"`
 	Agent      string   `json:"agent,omitempty"`
 	Cwd        string   `json:"cwd,omitempty"`
@@ -83,7 +83,7 @@ type Routine struct {
 	// A routine from an assistant.toml: the `enabled` its file last said.
 	FileEnabled *bool `json:"fileEnabled,omitempty"`
 	// What its command printed waits for the user's approval before the
-	// message takes it to an agent (ADR 0021).
+	// message takes it to an agent (docs/design/outside-content-and-approvals.md).
 	Approve bool `json:"approve,omitempty"`
 	// A file the page offers to open while a run waits: what the command
 	// wrote for the user to look at first, shown without an agent.
@@ -970,7 +970,7 @@ func (m *Manager) carryOut(v Routine, run RoutineRun) {
 			m.endRun(run, "skipped", "nothing printed, so nothing was sent", false)
 			return
 		case v.Approve && m.routineAutoApproved(v, out):
-			// A standing approval, and the command said so (ADR 0040).
+			// A standing approval, and the command said so (docs/design/outside-content-and-approvals.md).
 			out = withoutAutoApprove(out)
 		case v.Approve:
 			// Nothing reaches an agent until the user approves (ApproveRun).
@@ -986,7 +986,7 @@ func (m *Manager) carryOut(v Routine, run RoutineRun) {
 // routineCommand runs a routine's command. An assistant's command waits
 // while a background run changes the repository, and a background run
 // waits for it: what a background run changed, and the workbench undid
-// (ADR 0021), is never run in between.
+// (docs/design/outside-content-and-approvals.md), is never run in between.
 func (m *Manager) routineCommand(v Routine) (string, *int, error) {
 	if strings.HasPrefix(v.CreatedBy, "file:") {
 		m.as.bg.Lock()
@@ -1043,12 +1043,12 @@ func (m *Manager) ApproveRun(routine, id string, approve bool) (RoutineRun, erro
 	return run, nil
 }
 
-// routinePreviewMax caps the preview file the page reads (ADR 0023).
+// routinePreviewMax caps the preview file the page reads (docs/design/routines.md).
 const routinePreviewMax = 1 << 20
 
 // RoutinePreview is the text of the file a routine's preview names, read by
 // the workbench so the user sees it on the assistant's page before deciding,
-// with or without a session (ADR 0023). Only a file inside the assistant's
+// with or without a session (docs/design/routines.md). Only a file inside the assistant's
 // folder, after following links, and only up to routinePreviewMax.
 func (m *Manager) RoutinePreview(routine string) (string, error) {
 	full, err := m.routinePreviewPath(routine)
@@ -1060,7 +1060,7 @@ func (m *Manager) RoutinePreview(routine string) (string, error) {
 
 // RoutinePreviewFile is the text of a Markdown file the preview links to,
 // by its path relative to the preview's folder: a mail's file next to the
-// mail preview (ADR 0026). Only a .md file inside that folder, after
+// mail preview (docs/design/routines.md). Only a .md file inside that folder, after
 // following links, so a link cannot reach the assistant's scripts or
 // settings, and only up to routinePreviewMax.
 func (m *Manager) RoutinePreviewFile(routine, file string) (string, error) {

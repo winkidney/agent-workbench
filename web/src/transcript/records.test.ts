@@ -1,6 +1,6 @@
 // The records the server reads from Claude, live and from its transcript
 // (internal/workbench/claude_records.go): the same cases its Go test checks,
-// shown here as the page shows them (ADR 0025).
+// shown here as the page shows them (docs/design/sessions.md).
 import { describe, expect, it } from "vitest";
 import { applyEvents, emptyState, reconcile } from "./reducer";
 import type { WorkbenchEvent } from "./model";

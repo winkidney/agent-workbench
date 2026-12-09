@@ -1,4 +1,4 @@
-// Live events applied once per animation frame (ADR 0001): queued as they
+// Live events applied once per animation frame (docs/design/sessions.md): queued as they
 // come, run together. Reset forgets the frame it cancels, so the next event
 // always schedules one; a frame left behind would hold every later event
 // back until the page was reloaded.

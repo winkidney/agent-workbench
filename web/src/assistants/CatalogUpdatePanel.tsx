@@ -9,7 +9,7 @@ import {
 } from "../lib/assistants";
 import { Button } from "../components/ui/button";
 
-// An installed assistant's update from its catalog (ADR 0031): first what
+// An installed assistant's update from its catalog (docs/design/assistants.md): first what
 // it would do, file by file (what runs stands out); a conflict is the
 // user's to choose, or to merge with Moss; then Update.
 export function CatalogUpdatePanel({

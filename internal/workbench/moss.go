@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// Moss's definition (ADR 0016): the files Agent Workbench ships for the
+// Moss's definition (docs/design/moss-and-memory.md): the files Agent Workbench ships for the
 // personal assistant and the rules and skills every assistant shares. They
 // go down to the user's repository on every start (a file the user did not
 // change is replaced by the new version; one they changed is kept and
@@ -142,7 +142,7 @@ func (m *Manager) updateMoss(root string) (bool, error) {
 }
 
 // The global rules reach every agent session as a copy in the agents'
-// own global file (ADR 0037): ~/.agents/AGENTS.md (which Codex's may link
+// own global file (docs/design/computers-and-private-words.md): ~/.agents/AGENTS.md (which Codex's may link
 // to), between these markers, refreshed from the repository at each start
 // and reload. A copy, not a link: other programs that write that file
 // change only their own part, never the repository; and Codex reads no
@@ -192,7 +192,7 @@ func copyGlobalRules(root, home string) error {
 	return nil
 }
 
-// The user's global agent rules (ADR 0037): every agent session on every
+// The user's global agent rules (docs/design/computers-and-private-words.md): every agent session on every
 // computer reads them once ~/.agents/AGENTS.md links here. The file is the
 // user's and grows with them; only the block between the markers is the
 // workbench's, replaced by each version. A file without the block (the
@@ -363,7 +363,7 @@ func ExportMoss(root, repo string) ([]string, error) {
 	return changed, nil
 }
 
-// The user's private words (ADR 0038): what is theirs and must not go into
+// The user's private words (docs/design/computers-and-private-words.md): what is theirs and must not go into
 // a definition that Agent Workbench or a catalog publishes. Their list,
 // shared/private-terms.txt (one per line, # starts a comment), and by
 // themselves the computers' names (shared/machines/), the home folder and

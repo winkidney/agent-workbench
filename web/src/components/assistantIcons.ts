@@ -1,4 +1,4 @@
-// The assistants' built-in icons (ADR 0030): pixel drawings by what an
+// The assistants' built-in icons (docs/design/assistants.md): pixel drawings by what an
 // assistant does, 16×16 for the sidebar and 32×32 for larger sizes, in the
 // workbench's greys with one accent each. The box camera (MossIcon.tsx) is
 // the default. Generated from simple shapes and checked by eye in both

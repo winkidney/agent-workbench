@@ -296,7 +296,7 @@ func TestBuiltAssetsAreKeptByTheBrowser(t *testing.T) {
 	}
 }
 
-// A session's or an assistant's address (ADR 0034), or any other, is the
+// A session's or an assistant's address (docs/design/sessions.md), or any other, is the
 // page, as HTML; a missing asset is still not found.
 func TestPageAddressesServeThePage(t *testing.T) {
 	m, _ := fixture(t)

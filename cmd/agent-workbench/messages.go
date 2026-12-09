@@ -14,7 +14,7 @@ import (
 	"github.com/winkidney/agent-workbench/internal/workbench"
 )
 
-// Agents asking and telling each other (ADR 0032).
+// Agents asking and telling each other (docs/design/agent-messages.md).
 
 const messageUsage = `usage:
   agent-workbench ask TARGET TEXT [--wait 10m]
@@ -26,7 +26,8 @@ TARGET is an assistant's folder (main or moss for Moss), a session id, or
 the start of one (six characters at least): agent-workbench sessions lists
 them. ask sends a message whose answer comes back to this session as a new
 message (the receiver's last reply in the turn that handles it, or what it
-sends with reply); --wait instead waits here for it, for a background run.
+sends with reply); --wait instead waits here for it, for a caller with no
+session, such as a terminal.
 tell sends one that needs no answer.
 `
 

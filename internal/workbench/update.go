@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Install and restart (ADR 0028): Settings → About installs the newest
+// Install and restart (docs/design/this-computer.md): Settings → About installs the newest
 // release. The server only checks and starts `agent-workbench update`
 // apart from itself (StartUpdate, set by the program); that process
 // downloads the release, checks it against its checksums, installs it,

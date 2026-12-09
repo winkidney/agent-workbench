@@ -3,7 +3,7 @@ import { MOSS_CLAUDE_16, MOSS_CLAUDE_32, MOSS_COLORS } from "./MossIcon";
 import { ICON_COLORS, ICON_DRAWINGS } from "./assistantIcons";
 import { Pixels, PixelSvg } from "./pixel";
 
-// An assistant's icon (ADR 0030): a built-in drawing or the image in its
+// An assistant's icon (docs/design/assistants.md): a built-in drawing or the image in its
 // folder, square, with the agent it runs on as a badge in the bottom-right
 // corner (the agent's mark from 48 pixels up; a dot in its colour below).
 

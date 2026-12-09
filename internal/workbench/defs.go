@@ -14,7 +14,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// An assistant's definition and its owner's data (ADR 0031). Its author
+// An assistant's definition and its owner's data (docs/design/assistants.md). Its author
 // keeps the definition: assistant.toml, the procedure, its scripts and
 // skills, which a catalog installs and updates. Everything else in its
 // folder is the owner's: state, log, records, config.toml and

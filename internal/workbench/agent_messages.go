@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Agents asking and telling each other (ADR 0032). A message has an id and
+// Agents asking and telling each other (docs/design/agent-messages.md). A message has an id and
 // its sender's session; the receiver's answer at the end of the turn that
 // handled an ask goes back to that session (or `reply` sends one). The
 // queue tags a message with "msg:<id>" (an ask or tell) or "rep:<id>" (a
@@ -481,7 +481,7 @@ func (m *Manager) sendAnswer(id, from, answer, status string) (AgentMessage, err
 	if err != nil {
 		return v, err
 	}
-	// An answer to a question sent back to this session (ADR 0040): it
+	// An answer to a question sent back to this session (docs/design/outside-content-and-approvals.md): it
 	// answers the waiting question, not a new turn of the asker's.
 	if f, ok := m.forwarded.take(id); ok {
 		replyStatus := "delivered"

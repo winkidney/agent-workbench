@@ -125,7 +125,7 @@ export function Composer({
   onView?: (items: ViewItem[], index: number) => void;
   // Ways to start, shown while nothing is written (the personal assistant).
   starters?: Starter[];
-  // Where "%name" sends a message (ADR 0032), this session's title for the
+  // Where "%name" sends a message (docs/design/agent-messages.md), this session's title for the
   // receiver, and sending it there.
   targets?: Target[];
   fromTitle?: string;

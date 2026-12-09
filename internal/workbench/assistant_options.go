@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// An assistant's own defaults for the sessions it starts (ADR 0017): a
+// An assistant's own defaults for the sessions it starts (docs/design/assistants.md): a
 // table per agent in its assistant.toml, so switching agent keeps both.
 //
 //	[options.claude]

@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Backing the repository of assistants up to GitHub (ADR 0014). With a
+// Backing the repository of assistants up to GitHub (docs/design/moss-and-memory.md). With a
 // remote named origin, commits (the workbench's, and the ones assistants make
 // themselves) are pushed shortly after; the page shows how that went and can
 // make a private GitHub repository for it.

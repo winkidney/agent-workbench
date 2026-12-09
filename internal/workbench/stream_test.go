@@ -185,7 +185,7 @@ func TestThumbServesOnlyRasterImages(t *testing.T) {
 		}
 	}
 	// Images outside the launch directory are shown too, to a signed-in
-	// browser (ADR 0008).
+	// browser (docs/design/preview-panel.md).
 	for _, p := range []string{"escape.png", "../" + filepath.Base(filepath.Dir(outside)) + "/secret.png", url.QueryEscape(outside)} {
 		if r := get(p); r.StatusCode != 200 {
 			t.Fatalf("%s: %d", p, r.StatusCode)

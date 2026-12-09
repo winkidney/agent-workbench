@@ -1,4 +1,4 @@
-// Messages agents send each other (ADR 0032), as the receiver gets them:
+// Messages agents send each other (docs/design/agent-messages.md), as the receiver gets them:
 // "[From another session: <who> · message <id>( · reply expected)]" and
 // "[Reply from <who> · session <id> · to your message <id>]". The page
 // shows who and a link instead of the header and the workbench's note.

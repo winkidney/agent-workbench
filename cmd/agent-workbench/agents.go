@@ -18,8 +18,8 @@ import (
 	"github.com/winkidney/agent-workbench/internal/workbench"
 )
 
-// The agents' commands (ADR 0012): routine add|list|rm, assistant send and
-// session new (ADR 0019), for an agent in a workbench session (or the user in a terminal). They
+// The agents' commands (docs/design/routines.md): routine add|list|rm, assistant send and
+// session new (docs/design/assistants.md), for an agent in a workbench session (or the user in a terminal). They
 // talk to the running workbench over /api/local/* with the token in its
 // data directory.
 

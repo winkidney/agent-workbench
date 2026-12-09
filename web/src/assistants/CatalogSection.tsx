@@ -20,7 +20,7 @@ import { SettingsDisclosure } from "../components/settings/SettingsDisclosure";
 
 type Agent = "claude" | "codex" | "agy";
 
-// Assistants from a catalog (ADR 0031): what it offers, Install, and for a
+// Assistants from a catalog (docs/design/assistants.md): what it offers, Install, and for a
 // repository made before catalogs, binding its assistants to it. The
 // catalogs themselves are a list of git addresses.
 export function CatalogSection() {

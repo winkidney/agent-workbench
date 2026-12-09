@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ApprovalCard } from "./ApprovalCard";
 
-// "Always allow this" (ADR 0040): offered where the workbench says a rule
+// "Always allow this" (docs/design/outside-content-and-approvals.md): offered where the workbench says a rule
 // may allow the request, and only where the card can add one.
 const card = (standing: boolean, canStand: boolean) =>
   renderToStaticMarkup(

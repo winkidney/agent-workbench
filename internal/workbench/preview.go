@@ -174,7 +174,7 @@ func (m *Manager) ResolvePath(id, base, path string) (string, string, error) {
 
 // MediaPath is the file a media path a session wrote names, wherever it
 // is: absolute, or relative to where the agent was (base), else to the
-// launch directory. Only the media route uses it (ADR 0008); previews,
+// launch directory. Only the media route uses it (docs/design/preview-panel.md); previews,
 // text and downloads stay within the launch directory.
 func (m *Manager) MediaPath(id, base, path string) (string, error) {
 	m.mu.Lock()

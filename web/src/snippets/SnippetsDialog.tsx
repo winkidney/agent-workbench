@@ -6,7 +6,7 @@ import { TextEditor, type TextIO } from "../preview/TextEditor";
 import { mayLeave } from "../preview/unsaved";
 import { readSnippetsFile, saveSnippetsFile } from "../composer/snippets";
 
-// "/snippets" (ADR 0035): the snippets file in the editor the preview panel
+// "/snippets" (docs/design/composer.md): the snippets file in the editor the preview panel
 // uses, in a dialog, since the file is in no session's folder and the
 // new-session page has no panel. Saving it is all it takes: no agent.
 export function SnippetsDialog({ onClose }: { onClose: () => void }) {

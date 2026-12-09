@@ -13,7 +13,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Migrating a repository of assistants made before catalogs (ADR 0031):
+// Migrating a repository of assistants made before catalogs (docs/design/assistants.md):
 // each assistant the catalog also has is bound to it. Its definition files
 // that match the catalog leave the repository (the catalog has them);
 // those that differ stay as the user's changes. Its assistant.toml becomes

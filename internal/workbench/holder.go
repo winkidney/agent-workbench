@@ -11,7 +11,7 @@ import (
 )
 
 // Holder is what keeps a session busy in another client, and whether the
-// workbench can end it there (ADR 0033). Only a program that holds this one
+// workbench can end it there (docs/design/sessions.md). Only a program that holds this one
 // session is ended; an engine of this workbench lets the session go; a
 // program that may hold others (the Codex app's service, an editor's
 // app-server) is named, not ended.

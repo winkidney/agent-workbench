@@ -530,3 +530,17 @@ func TestAgentsInstallFromACatalog(t *testing.T) {
 		t.Fatalf("installed over a folder: %d", code)
 	}
 }
+
+func TestTheExcludeBlockOfAnEarlierVersionIsReplaced(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, ".git", "info"), 0o755)
+	old := "mine\n" + excludeBegins[1] + "\n/alpha/AGENTS.md\n" + excludeEnd + "\n"
+	os.WriteFile(filepath.Join(root, ".git", "info", "exclude"), []byte(old), 0o644)
+	if err := writeExclude(root, []string{"beta/AGENTS.md"}); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(root, ".git", "info", "exclude"))
+	if s := string(b); strings.Contains(s, "alpha") || strings.Count(s, excludeEnd) != 1 || !strings.HasPrefix(s, "mine\n") || !strings.Contains(s, "/beta/AGENTS.md") {
+		t.Fatalf("exclude:\n%s", s)
+	}
+}

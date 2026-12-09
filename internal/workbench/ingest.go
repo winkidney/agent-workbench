@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// Ingest (ADR 0011): when a conversation with an assistant that keeps the
+// Ingest (docs/design/moss-and-memory.md): when a conversation with an assistant that keeps the
 // wiki (memory = "wiki") goes to sleep or gives way to a new topic, its new
 // turns are written to raw/sessions/ as Markdown and a background run folds
 // them into the wiki. The record never changes once written; the wiki is
@@ -248,7 +248,7 @@ func exportMarkdown(s Session, turns []exportTurn, from int, now time.Time) stri
 }
 
 // Memory is updated at the end of a topic (newTopic), or when the user asks
-// (IngestNow): not after every pause (ADR 0014).
+// (IngestNow): not after every pause (docs/design/moss-and-memory.md).
 
 // How long an explicit request waits for a busy conversation to rest.
 const ingestWait = 15 * time.Minute

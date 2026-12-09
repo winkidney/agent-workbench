@@ -45,7 +45,7 @@ export type About = {
     repo?: string;
     license?: string;
   };
-  // Install and restart (ADR 0028): whether it can, and the last update.
+  // Install and restart (docs/design/this-computer.md): whether it can, and the last update.
   update?: {
     can: boolean;
     blocked?: string;

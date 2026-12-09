@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 
-// What holds a session in another client (ADR 0033).
+// What holds a session in another client (docs/design/sessions.md).
 export type Holder = {
   kind: "process" | "client" | "workbench" | "shared" | "unknown" | "none";
   pid?: number;

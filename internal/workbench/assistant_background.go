@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// Background runs (ADR 0011): one-off, restricted agent runs in an
+// Background runs (docs/design/moss-and-memory.md): one-off, restricted agent runs in an
 // assistant's folder that no one watches. They take what a conversation
 // left (ingest) or what a routine fetched (background routines) and change
 // files in the repository of assistants; the workbench then commits what
@@ -47,7 +47,7 @@ type AssistantChange struct {
 	// The commit that undid it.
 	Reverted string `json:"reverted,omitempty"`
 	// Files it changed that a background run may not change: undone, not
-	// committed (ADR 0021).
+	// committed (docs/design/outside-content-and-approvals.md).
 	Blocked []string `json:"blocked,omitempty"`
 }
 
@@ -145,7 +145,7 @@ type backgroundOut struct {
 // inBackground runs prompt as a then commits what it changed. It waits for
 // the run before it: one at a time in the repository.
 //
-// A run's commit and undo cover only the files the run wrote (ADR 0027):
+// A run's commit and undo cover only the files the run wrote (docs/design/routines.md):
 // sessions and other assistants may change the repository at the same
 // time, and their work is neither committed in its name nor undone. Codex
 // does not report what it writes, so for Codex every change made during
@@ -206,7 +206,7 @@ func (m *Manager) inBackground(a Assistant, v AssistantChange, prompt string) As
 	var blocked, own []string
 	var undoErr error
 	// Known writes: only those are put back, an edit made meanwhile in a
-	// session stays (ADR 0027).
+	// session stays (docs/design/routines.md).
 	var only []string
 	if known && out.Known {
 		var outside []string
@@ -380,7 +380,7 @@ func restoreFiles(root string, paths []string, saved map[string]savedFile) ([]st
 // the repository: its own state/, drafts/ and log.md, and the shared wiki
 // for an assistant that keeps it. Its procedure, settings, skills and
 // scripts are not among them: text the run read (mail, a web page) must not
-// change what runs later or what the next session is told (ADR 0021).
+// change what runs later or what the next session is told (docs/design/outside-content-and-approvals.md).
 func backgroundWrites(a Assistant) []string {
 	dir := filepath.ToSlash(a.Dir)
 	allowed := []string{dir + "/state/", dir + "/drafts/", dir + "/log.md"}

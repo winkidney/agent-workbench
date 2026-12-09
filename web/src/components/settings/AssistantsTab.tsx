@@ -65,7 +65,7 @@ function AgentChoice({
   );
 }
 
-// Assistants: one folder each in a repository of their own (ADR 0010).
+// Assistants: one folder each in a repository of their own (docs/design/assistants.md).
 // Their procedures and routines are files there; this tab sets the
 // repository up, adds assistants and opens them.
 export function AssistantsTab({

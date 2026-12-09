@@ -183,7 +183,7 @@ export function notifyRun(
         ? `Report: ${run.name}`
         : `Routine done: ${run.name}`;
   // A waiting run's output is not shown here: the user looks at it in its
-  // assistant's preview first (ADR 0021).
+  // assistant's preview first (docs/design/outside-content-and-approvals.md).
   const body = waiting
     ? "Open its assistant to look at it and approve or dismiss it."
     : run.status === "failed"

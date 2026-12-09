@@ -247,7 +247,7 @@ func TestClaudeHistoryShowsSteeredMessages(t *testing.T) {
 	}
 	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 	page, err := readClaudeHistory(path, Session{ID: "claude:x"}, "", 10)
-	// The task notification taken in mid-turn shows too (ADR 0025).
+	// The task notification taken in mid-turn shows too (docs/design/sessions.md).
 	if err != nil || len(page.Events) != 5 {
 		t.Fatalf("%d events: %v", len(page.Events), err)
 	}

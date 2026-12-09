@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Images and videos are shown wherever they are (ADR 0008); what is not an
+// Images and videos are shown wherever they are (docs/design/preview-panel.md); what is not an
 // image or video still is not.
 func TestMediaShowsFilesOutsideTheWorkingDirectory(t *testing.T) {
 	posixOnly(t)

@@ -1,4 +1,4 @@
-// Assistants (internal/workbench/assistant.go, ADR 0010): folders in one
+// Assistants (internal/workbench/assistant.go, docs/design/assistants.md): folders in one
 // repository, each with an assistant.toml.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentId } from "./agents";
@@ -16,7 +16,7 @@ export type Assistant = {
   routines: number;
   // Turned on; a turned-off one is under Show more and its routines wait.
   enabled: boolean;
-  // Its home card (assistant.toml; ADR 0015), and whether it is set up.
+  // Its home card (assistant.toml; docs/design/assistants.md), and whether it is set up.
   description?: string;
   capabilities?: string[];
   examples?: string[];
@@ -24,16 +24,16 @@ export type Assistant = {
   requires?: string[];
   ready: boolean;
   // Its own session settings by agent (assistant.toml [options.<agent>],
-  // ADR 0017); what one leaves out comes from Settings → Agents.
+  // docs/design/assistants.md); what one leaves out comes from Settings → Agents.
   options?: Partial<Record<AgentId, Options>>;
   error?: string;
   current?: string;
   previous?: string[];
-  // Its icon (ADR 0030): a built-in drawing's name, or "file" for the image
+  // Its icon (docs/design/assistants.md): a built-in drawing's name, or "file" for the image
   // in its folder, read at iconVersion (its time, to load it again).
   icon?: string;
   iconVersion?: number;
-  // The agents its author made it for; none means both (ADR 0031).
+  // The agents its author made it for; none means both (docs/design/assistants.md).
   agents?: Agent[];
   // The catalog it was installed from, and its definition files the user
   // changed or lacks.
@@ -47,7 +47,7 @@ export type Assistant = {
   };
 };
 
-// What updating an installed assistant from its catalog does (ADR 0031).
+// What updating an installed assistant from its catalog does (docs/design/assistants.md).
 export type CatalogUpdate = {
   dir: string;
   catalog: string;
@@ -78,7 +78,7 @@ export const UPDATE_RESULT: Record<string, string> = {
 
 type Agent = AgentId;
 
-// An assistant a catalog offers (ADR 0031).
+// An assistant a catalog offers (docs/design/assistants.md).
 export type CatalogEntry = {
   catalog: string;
   path: string;
@@ -168,7 +168,7 @@ export const LANGUAGES: [Language, string][] = [
   ["zh-Hant", "繁體中文"],
 ];
 
-// The language a browser's locale suggests for setting up (ADR 0014):
+// The language a browser's locale suggests for setting up (docs/design/moss-and-memory.md):
 // Chinese by its script or region, anything else English.
 export function localeLanguage(locale: string): Language {
   const l = locale.toLowerCase().replace(/_/g, "-");
@@ -320,7 +320,7 @@ export function folderFor(name: string): string {
 }
 
 // A background run in the repository of assistants and the commit it made
-// (internal/workbench/assistant_background.go, ADR 0011).
+// (internal/workbench/assistant_background.go, docs/design/moss-and-memory.md).
 export type AssistantChange = {
   id: string;
   assistant: string;

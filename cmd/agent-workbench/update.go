@@ -26,7 +26,7 @@ import (
 	"github.com/winkidney/agent-workbench/internal/workbench"
 )
 
-// `agent-workbench update` installs the newest release (ADR 0028): it
+// `agent-workbench update` installs the newest release (docs/design/this-computer.md): it
 // downloads this platform's archive and checksums.txt from the release,
 // checks the archive's SHA-256, takes the program out, checks it is the
 // version it should be, and runs its install, which stops this workbench

@@ -1,7 +1,7 @@
 import { Button } from "./components/ui/button";
 import type { Route } from "./lib/route";
 
-// An address whose session or assistant is not here (ADR 0034).
+// An address whose session or assistant is not here (docs/design/sessions.md).
 export function NotFound({
   route,
   reason,
