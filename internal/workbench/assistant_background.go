@@ -190,7 +190,14 @@ func (m *Manager) inBackground(a Assistant, v AssistantChange, prompt string) As
 	}
 	// Edits outside those paths that are not committed: if the run writes
 	// over one, undoing the run puts the edit back, not the last commit.
+	// Files git ignores (an assistant's config.toml) likewise: git has no
+	// copy of them to put back.
 	saved := dirtyFiles(root)
+	for p, f := range ignoredFiles(root) {
+		if _, ok := saved[p]; !ok {
+			saved[p] = f
+		}
+	}
 	// Definition files as their catalog has them are not tracked: copied,
 	// to put back what the run changes of them (catalog.go).
 	defs := snapshotDefinitions(root)
@@ -302,6 +309,9 @@ func repoPath(root, p string) string {
 type savedFile struct {
 	data   []byte
 	exists bool
+	mode   os.FileMode
+	// It existed, but was too large to keep: it cannot be put back.
+	noCopy bool
 }
 
 // dirtySaveMax bounds what dirtyFiles keeps in memory, per file and in all.
@@ -335,16 +345,66 @@ func dirtyFiles(root string) map[string]savedFile {
 		case errors.Is(err, os.ErrNotExist):
 			out[path] = savedFile{}
 		case err == nil && len(b) <= dirtyFileMax && total+len(b) <= dirtyTotalMax:
-			out[path] = savedFile{data: b, exists: true}
+			out[path] = savedFile{data: b, exists: true, mode: fileMode(root, path)}
 			total += len(b)
 		}
+		// A larger one goes back to the last commit, as git has it.
+	}
+	return out
+}
+
+func fileMode(root, path string) os.FileMode {
+	if fi, err := os.Stat(filepath.Join(root, filepath.FromSlash(path))); err == nil {
+		return fi.Mode().Perm()
+	}
+	return 0o644
+}
+
+// ignoredFiles keeps the files git ignores as they are now, the smallest
+// first within dirtyFileMax and dirtyTotalMax; the others are marked as
+// existing without a copy, so a run's write to one is never undone by
+// removing it.
+func ignoredFiles(root string) map[string]savedFile {
+	out := map[string]savedFile{}
+	list, err := gitRun(root, "ls-files", "--others", "--ignored", "--exclude-standard", "-z")
+	if err != nil {
+		return out
+	}
+	type file struct {
+		path string
+		size int64
+	}
+	var files []file
+	for _, p := range strings.Split(list, "\x00") {
+		if p == "" {
+			continue
+		}
+		fi, err := os.Lstat(filepath.Join(root, filepath.FromSlash(p)))
+		if err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		files = append(files, file{p, fi.Size()})
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].size < files[j].size })
+	total := 0
+	for _, f := range files {
+		if f.size <= dirtyFileMax && total+int(f.size) <= dirtyTotalMax {
+			if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.path))); err == nil {
+				out[f.path] = savedFile{data: b, exists: true, mode: fileMode(root, f.path)}
+				total += len(b)
+				continue
+			}
+		}
+		out[f.path] = savedFile{exists: true, noCopy: true}
 	}
 	return out
 }
 
 // restoreFiles undoes a run's writes to paths: each goes back to how it was
-// before the run (an uncommitted edit kept in saved, or the last commit), a
-// file the run made is removed. It returns the paths.
+// before the run (an uncommitted or ignored file kept in saved, or the last
+// commit), a file the run made is removed. A file that existed but has no
+// copy is left as the run wrote it, and said in the error. It returns the
+// paths.
 func restoreFiles(root string, paths []string, saved map[string]savedFile) ([]string, error) {
 	var firstErr error
 	fail := func(err error) {
@@ -355,13 +415,21 @@ func restoreFiles(root string, paths []string, saved map[string]savedFile) ([]st
 	for _, p := range paths {
 		full := filepath.Join(root, filepath.FromSlash(p))
 		if was, ok := saved[p]; ok {
-			if !was.exists {
+			switch {
+			case !was.exists:
 				if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
 					fail(err)
 				}
-				continue
+			case was.noCopy:
+				fail(fmt.Errorf("%s: no copy from before the run, left as the run wrote it", p))
+			default:
+				if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+					fail(err)
+					continue
+				}
+				fail(os.WriteFile(full, was.data, was.mode))
+				fail(os.Chmod(full, was.mode))
 			}
-			fail(os.WriteFile(full, was.data, 0o644))
 			continue
 		}
 		if _, err := gitRun(root, "cat-file", "-e", "HEAD:"+p); err == nil {

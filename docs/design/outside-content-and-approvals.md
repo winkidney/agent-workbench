@@ -21,7 +21,7 @@ With Claude, the workbench knows what the run wrote: Claude runs with `--output-
 
 - Before the run, only the places it may write are committed on their own ("chore: keep changes made before …"). Changes elsewhere stay uncommitted and untouched.
 - After the run, the files it wrote that it may change are committed alone (`git commit -- <paths>`). An ingest's commit also takes the record it read.
-- A file it wrote outside its places is put back as it was before the run: the user's uncommitted edit if there was one, otherwise the last commit. A file git has no copy of is removed.
+- A file it wrote outside its places is put back as it was before the run: the user's uncommitted edit if there was one, otherwise the last commit. Files git ignores (an assistant's `config.toml`) are copied before the run, the smallest first within 16 MB, and put back with their permissions. A file the run made is removed; one that existed but was too large to copy is left as the run wrote it and named in the run's error, never removed.
 - **Undo** reverts the run's commit alone, and refuses while one of its files has an uncommitted change. If later changes touch the same lines, the revert is aborted and the repository stays as it was.
 - Other commits of the whole repository (setting up, a new assistant, the language, backing up, **Always allow this**) wait for the background run in progress.
 

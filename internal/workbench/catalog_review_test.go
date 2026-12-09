@@ -167,3 +167,45 @@ func TestChoosingTheDefaultIconOverTheAuthors(t *testing.T) {
 		t.Fatalf("icon %q", a.Icon)
 	}
 }
+
+// A file git ignores that a Claude background run wrote over goes back as
+// it was, never removed; one too large to keep is left and reported.
+func TestBackgroundRunsPutBackIgnoredFiles(t *testing.T) {
+	root := t.TempDir()
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", root}, args...)...).CombinedOutput(); err != nil {
+			t.Skip("git:", string(out))
+		}
+	}
+	git("init", "-q")
+	os.MkdirAll(filepath.Join(root, "mail"), 0o755)
+	os.WriteFile(filepath.Join(root, ".gitignore"), []byte("mail/config.toml\nmail/big.bin\n"), 0o644)
+	git("add", ".gitignore")
+	git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "init")
+	config := filepath.Join(root, "mail", "config.toml")
+	os.WriteFile(config, []byte("token = \"mine\"\n"), 0o600)
+	big := filepath.Join(root, "mail", "big.bin")
+	os.WriteFile(big, make([]byte, dirtyFileMax+1), 0o644)
+	saved := ignoredFiles(root)
+	// The run writes over both, and makes a new file.
+	os.WriteFile(config, []byte("token = \"theirs\"\n"), 0o644)
+	os.WriteFile(big, []byte("theirs"), 0o644)
+	os.WriteFile(filepath.Join(root, "mail", "new.toml"), []byte("x"), 0o644)
+	_, err := restoreFiles(root, []string{"mail/big.bin", "mail/config.toml", "mail/new.toml"}, saved)
+	if b, _ := os.ReadFile(config); string(b) != "token = \"mine\"\n" {
+		t.Fatalf("config.toml: %q", b)
+	}
+	if fi, _ := os.Stat(config); goruntime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
+		t.Fatalf("mode %v", fi.Mode().Perm())
+	}
+	if b, _ := os.ReadFile(big); string(b) != "theirs" {
+		t.Fatal("a file with no copy was removed or changed")
+	}
+	if err == nil || !strings.Contains(err.Error(), "mail/big.bin") {
+		t.Fatalf("not reported: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "mail", "new.toml")); err == nil {
+		t.Fatal("a file the run made stayed")
+	}
+}
