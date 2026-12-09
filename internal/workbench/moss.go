@@ -135,11 +135,15 @@ func (m *Manager) updateMoss(root string) (bool, error) {
 	} else if changed {
 		wrote = true
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	if home, err := globalRulesHome(); err == nil {
 		_ = copyGlobalRules(root, home)
 	}
 	return wrote, m.store.setting("moss", st)
 }
+
+// globalRulesHome is the home folder that gets the copy; tests replace it so
+// they never write the user's real ~/.agents/AGENTS.md.
+var globalRulesHome = os.UserHomeDir
 
 // The global rules reach every agent session as a copy in the agents'
 // own global file (docs/architecture.md#computers-and-private-words): ~/.agents/AGENTS.md (which Codex's may link
