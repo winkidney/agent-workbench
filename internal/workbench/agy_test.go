@@ -1458,9 +1458,12 @@ func TestAgyPlanWithAutoAllowsCommandsButAsksForEdits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The session's folder as stored: resolved (/private/var on macOS, long
+	// names on Windows), not the temporary folder as given.
+	cwd := r.session.Cwd
 	want := []ApprovalLog{
-		{Session: "agy:conv-p", Agent: "agy", Rule: AgyPlanAutoRule, Kind: "tool", Tool: "Bash", Detail: "ls -la", Cwd: dir},
-		{Session: "agy:conv-p", Agent: "agy", Kind: "tool", Tool: "Edit", Detail: "/w/p2.go", Cwd: dir},
+		{Session: "agy:conv-p", Agent: "agy", Rule: AgyPlanAutoRule, Kind: "tool", Tool: "Bash", Detail: "ls -la", Cwd: cwd},
+		{Session: "agy:conv-p", Agent: "agy", Kind: "tool", Tool: "Edit", Detail: "/w/p2.go", Cwd: cwd},
 	}
 	for i := range log {
 		log[i].Time = ""
