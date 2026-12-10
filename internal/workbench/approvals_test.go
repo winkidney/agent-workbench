@@ -496,3 +496,78 @@ func TestQuestionsGoBackToTheSessionThatAsked(t *testing.T) {
 		t.Fatalf("forwarded without a rule: %d", len(list))
 	}
 }
+
+func TestDescribeAgyRequests(t *testing.T) {
+	perm := func(tc map[string]any) map[string]any {
+		return map[string]any{"method": "session/request_permission", "params": map[string]any{"toolCall": tc}}
+	}
+	for _, c := range []struct {
+		name string
+		tc   map[string]any
+		want approvalRequest
+	}{
+		{"command", map[string]any{"kind": "execute", "rawInput": map[string]any{"CommandLine": "go test ./..."}}, approvalRequest{kind: "tool", tool: "Bash", command: "go test ./..."}},
+		{"command in args", map[string]any{"kind": "execute", "args": map[string]any{"CommandLine": "ls"}}, approvalRequest{kind: "tool", tool: "Bash", command: "ls"}},
+		{"command as title", map[string]any{"kind": "execute", "title": "make"}, approvalRequest{kind: "tool", tool: "Bash", command: "make"}},
+		{"edit", map[string]any{"kind": "edit", "rawInput": map[string]any{"Path": "/w/a.go"}}, approvalRequest{kind: "tool", tool: "Edit", path: "/w/a.go"}},
+		{"edit by location", map[string]any{"kind": "edit", "locations": []any{map[string]any{"path": "/w/b.go"}}}, approvalRequest{kind: "tool", tool: "Edit", path: "/w/b.go"}},
+		{"read", map[string]any{"kind": "read", "rawInput": map[string]any{"Path": "/w/c.go"}}, approvalRequest{kind: "tool", tool: "Read", path: "/w/c.go"}},
+		{"other", map[string]any{"kind": "fetch", "title": "Fetch"}, approvalRequest{kind: "tool", tool: "fetch"}},
+	} {
+		if got := describeAgyRequest(perm(c.tc)); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+	}
+	if got := describeAgyRequest(map[string]any{"method": "elicitation/create"}); got.kind != "other" {
+		t.Errorf("a question is no tool request: %+v", got)
+	}
+	// Rules still see agy's requests as nothing they match.
+	if got := describeRequest("agy", perm(map[string]any{"kind": "execute", "title": "ls"})); got.kind != "other" {
+		t.Errorf("rules match agy: %+v", got)
+	}
+}
+
+func TestSuggestionsLeaveOutAgy(t *testing.T) {
+	m, _ := fixture(t)
+	setUpRules(t, m, "")
+	work := t.TempDir()
+	for i := 0; i < 3; i++ {
+		m.store.logApproval(ApprovalLog{Session: "agy:a", Agent: "agy", Kind: "tool", Tool: "Bash", Detail: "make lint", Cwd: work})
+		m.store.logApproval(ApprovalLog{Session: "agy:a", Agent: "agy", Rule: AgyPlanAutoRule, Kind: "tool", Tool: "Bash", Detail: "make lint", Cwd: work})
+		m.store.logApproval(ApprovalLog{Session: "c", Agent: "claude", Kind: "tool", Tool: "Bash", Detail: "make test", Cwd: work})
+	}
+	got, err := m.SuggestApprovalRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Command != "make test" {
+		t.Fatalf("suggestions: %+v", got)
+	}
+}
+
+func TestAnOlderApprovalLogTakesItsSessionsAgent(t *testing.T) {
+	dir := t.TempDir()
+	s, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.db.Exec(`DROP TABLE approval_log;
+CREATE TABLE approval_log(time TEXT NOT NULL,session TEXT NOT NULL,rule TEXT NOT NULL,kind TEXT NOT NULL,tool TEXT NOT NULL,detail TEXT NOT NULL,cwd TEXT NOT NULL);
+INSERT INTO sessions(id,agent) VALUES('s1','codex');
+INSERT INTO approval_log VALUES('2026-12-01T00:00:00Z','s1','','tool','Bash','ls','/w'),('2026-12-01T00:00:01Z','','r','routine','','daily','')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if s, err = OpenStore(dir); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	log, err := s.approvalLog(time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(log) != 2 || log[0].Agent != "codex" || log[1].Agent != "" {
+		t.Fatalf("log: %+v", log)
+	}
+}

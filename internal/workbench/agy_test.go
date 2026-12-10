@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1374,7 +1375,7 @@ func TestAgyPlanWithAutoAllowsCommandsButAsksForEdits(t *testing.T) {
 	perm := func(id, kind string) map[string]any {
 		return map[string]any{"jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": map[string]any{
 			"sessionId": "conv-p",
-			"toolCall":  map[string]any{"toolCallId": "tc-" + id, "kind": kind, "title": kind},
+			"toolCall":  map[string]any{"toolCallId": "tc-" + id, "kind": kind, "title": kind, "rawInput": map[string]any{"CommandLine": "ls -la", "Path": "/w/" + id + ".go"}},
 			"options":   []any{map[string]any{"kind": "allow_once", "optionId": "allow"}, map[string]any{"kind": "reject_once", "optionId": "deny"}},
 		}}
 	}
@@ -1439,6 +1440,33 @@ func TestAgyPlanWithAutoAllowsCommandsButAsksForEdits(t *testing.T) {
 	proc.mu.Unlock()
 	if commandAsked || allowed != "allow" {
 		t.Fatalf("plan+auto should allow the command itself: asked=%v reply=%q", commandAsked, allowed)
+	}
+	// The user approves the edit and denies another: only the approval is
+	// kept, next to what Plan with Auto allowed
+	// (docs/architecture.md#standing-approvals).
+	if err := m.ReplyDecision("agy:conv-p", "p2", "allowAlways", "", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	m.mu.Lock()
+	r := m.find("agy:conv-p")
+	m.mu.Unlock()
+	m.receive(r.session.ID, r.generation, perm("p3", "edit"))
+	if err := m.ReplyDecision("agy:conv-p", "p3", "deny", "", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	log, err := m.ApprovalLogSince(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ApprovalLog{
+		{Session: "agy:conv-p", Agent: "agy", Rule: AgyPlanAutoRule, Kind: "tool", Tool: "Bash", Detail: "ls -la", Cwd: dir},
+		{Session: "agy:conv-p", Agent: "agy", Kind: "tool", Tool: "Edit", Detail: "/w/p2.go", Cwd: dir},
+	}
+	for i := range log {
+		log[i].Time = ""
+	}
+	if !reflect.DeepEqual(log, want) {
+		t.Fatalf("log:\n got %+v\nwant %+v", log, want)
 	}
 }
 

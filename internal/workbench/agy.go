@@ -400,7 +400,10 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 	if v["id"] != nil && method != "" {
 		if method == "session/request_permission" && m.agyPlanAutoAllows(r, v) {
 			if rep, err := agyPermissionReply(v, "allow"); err == nil {
-				_ = r.proc.Input(rep)
+				if r.proc.Input(rep) == nil {
+					d := describeAgyRequest(v)
+					m.store.logApproval(ApprovalLog{Session: r.session.ID, Agent: "agy", Rule: AgyPlanAutoRule, Kind: "tool", Tool: d.tool, Detail: requestSummary(d), Cwd: r.session.Cwd})
+				}
 				return
 			}
 		}

@@ -1149,8 +1149,8 @@ func (m *Manager) ReplyWithNotes(id, key, decision, message string, answers, ann
 	// The user's own approvals are kept: Moss proposes rules from those
 	// they repeat (docs/architecture.md#standing-approvals).
 	if req, _ := v.(map[string]any); req != nil && (decision == "allow" || decision == "allowAlways") {
-		if d := describeRequest(r.session.Agent, req); d.kind == "tool" {
-			m.store.logApproval(ApprovalLog{Session: r.session.ID, Kind: "tool", Tool: d.tool, Detail: requestSummary(d), Cwd: r.session.Cwd})
+		if d := loggedRequest(r.session.Agent, req); d.kind == "tool" {
+			m.store.logApproval(ApprovalLog{Session: r.session.ID, Agent: r.session.Agent, Kind: "tool", Tool: d.tool, Detail: requestSummary(d), Cwd: r.session.Cwd})
 		}
 	}
 	return nil

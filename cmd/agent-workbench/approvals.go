@@ -16,10 +16,12 @@ const approvalsUsage = `usage:
   agent-workbench approvals log [--days 7]
   agent-workbench approvals suggest
 
-log lists the approvals of the last days: by a rule of
-shared/approvals.toml (its id), or by hand. suggest prints, as [[rule]]
-tables, what was approved by hand three times or more in the last 7 days
-and no rule allows yet: rules to propose to the user, never to add unasked.
+log lists the approvals of the last days, with the session's agent
+(claude, codex, agy; - for a routine): by a rule of shared/approvals.toml
+(its id), by agy's Plan with Auto (agy-plan-auto), or by hand. suggest
+prints, as [[rule]] tables, what was approved by hand three times or more
+in the last 7 days and no rule allows yet, leaving out agy's requests (no
+rule matches them yet): rules to propose to the user, never to add unasked.
 `
 
 func approvalsCommand(args []string) error {
@@ -64,10 +66,18 @@ func approvalsCommand(args []string) error {
 	}
 	for _, e := range list {
 		by := "by hand"
-		if e.Rule != "" {
+		switch e.Rule {
+		case "":
+		case workbench.AgyPlanAutoRule:
+			by = e.Rule
+		default:
 			by = "rule " + e.Rule
 		}
-		fmt.Printf("%s  %-8s %-16s %s  %s\n", e.Time, e.Kind, by, e.Tool, e.Detail)
+		agent := e.Agent
+		if agent == "" {
+			agent = "-"
+		}
+		fmt.Printf("%s  %-8s %-6s %-16s %s  %s\n", e.Time, e.Kind, agent, by, e.Tool, e.Detail)
 	}
 	if len(list) == 0 {
 		fmt.Printf("No approvals in the last %d days.\n", days)

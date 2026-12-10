@@ -2,6 +2,7 @@ package workbench
 
 import (
 	"crypto/sha1"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -243,6 +244,60 @@ func describeRequest(agent string, v map[string]any) approvalRequest {
 		return r
 	}
 	return approvalRequest{kind: "other"}
+}
+
+// loggedRequest is what a request approved by hand is recorded as: as rules
+// see it for Claude and Codex, and agy's tool requests read the same way,
+// though no rule matches them (they are only kept, for rules to come).
+func loggedRequest(agent string, v map[string]any) approvalRequest {
+	if agent == "agy" {
+		return describeAgyRequest(v)
+	}
+	return describeRequest(agent, v)
+}
+
+// describeAgyRequest reads an ACP session/request_permission: a command
+// (kind execute, its CommandLine) is Bash, a file tool (edit, read) is
+// Edit or Read with its Path; others keep agy's own name. It runs in the
+// session's folder: the request names none.
+func describeAgyRequest(v map[string]any) approvalRequest {
+	if str(v["method"]) != "session/request_permission" {
+		return approvalRequest{kind: "other"}
+	}
+	tc := obj(obj(v["params"])["toolCall"])
+	in := obj(tc["rawInput"])
+	if len(in) == 0 {
+		in = obj(tc["args"])
+	}
+	kind := str(tc["kind"])
+	r := approvalRequest{kind: "tool"}
+	switch kind {
+	case "execute":
+		r.tool = "Bash"
+		r.command = str(in["CommandLine"])
+		if r.command == "" {
+			r.command = str(tc["title"])
+		}
+		return r
+	case "edit":
+		r.tool = "Edit"
+	case "read":
+		r.tool = "Read"
+	default:
+		for _, t := range []string{str(tc["name"]), kind, str(tc["title"]), "Tool"} {
+			if t != "" {
+				r.tool = t
+				break
+			}
+		}
+	}
+	r.path = str(in["Path"])
+	if r.path == "" {
+		if locs := anyList(tc["locations"]); len(locs) > 0 {
+			r.path = str(obj(locs[0])["path"])
+		}
+	}
+	return r
 }
 
 func anyList(v any) []any {
@@ -567,7 +622,7 @@ func (m *Manager) standingApproval(r *runtime, key, agent, cwd, run string, v ma
 			return
 		}
 		m.emit(r.session.ID, "notice", map[string]any{"text": "Approved by rule " + rule.ID + ": " + requestSummary(req)})
-		m.store.logApproval(ApprovalLog{Session: r.session.ID, Rule: rule.ID, Kind: "tool", Tool: req.tool, Detail: requestSummary(req), Cwd: cwd})
+		m.store.logApproval(ApprovalLog{Session: r.session.ID, Agent: agent, Rule: rule.ID, Kind: "tool", Tool: req.tool, Detail: requestSummary(req), Cwd: cwd})
 	case "question":
 		if id, ok := strings.CutPrefix(run, msgTag); ok {
 			m.forwardQuestion(r, key, id, cwd, req, rules)
@@ -757,7 +812,7 @@ func (m *Manager) answerForwarded(f forwarded, answer string) error {
 		return err
 	}
 	m.emit(f.r.session.ID, "notice", map[string]any{"text": "Answered by the session that asked (rule " + f.rule + ")."})
-	m.store.logApproval(ApprovalLog{Session: f.r.session.ID, Rule: f.rule, Kind: "ask", Detail: f.questions[0].Text, Cwd: f.r.session.Cwd})
+	m.store.logApproval(ApprovalLog{Session: f.r.session.ID, Agent: f.agent, Rule: f.rule, Kind: "ask", Detail: f.questions[0].Text, Cwd: f.r.session.Cwd})
 	return nil
 }
 
@@ -825,6 +880,8 @@ func (m *Manager) routineAutoApproved(v Routine, out string) bool {
 type ApprovalLog struct {
 	Time    string `json:"time"`
 	Session string `json:"session,omitempty"`
+	// The session's agent (claude, codex, agy); "" for a routine.
+	Agent string `json:"agent,omitempty"`
 	// The rule's id; "" when the user approved.
 	Rule   string `json:"rule,omitempty"`
 	Kind   string `json:"kind"`
@@ -833,13 +890,32 @@ type ApprovalLog struct {
 	Cwd    string `json:"cwd,omitempty"`
 }
 
+// AgyPlanAutoRule names, in the log, what agy's Plan with Auto allowed
+// without the user (agyPlanAutoAllows); no rule of approvals.toml.
+const AgyPlanAutoRule = "agy-plan-auto"
+
+// migrateApprovalLog adds the agent to a log kept by an older build; its
+// rows take their session's agent.
+func migrateApprovalLog(db *sql.DB) error {
+	var n int
+	_ = db.QueryRow(`SELECT count(*) FROM pragma_table_info('approval_log') WHERE name='agent'`).Scan(&n)
+	if n > 0 {
+		return nil
+	}
+	if _, err := db.Exec(`ALTER TABLE approval_log ADD COLUMN agent TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	_, err := db.Exec(`UPDATE approval_log SET agent=COALESCE((SELECT agent FROM sessions WHERE sessions.id=approval_log.session),'') WHERE session<>''`)
+	return err
+}
+
 const approvalLogDays = 90
 
 func (s *Store) logApproval(e ApprovalLog) {
 	if e.Time == "" {
 		e.Time = time.Now().UTC().Format(time.RFC3339)
 	}
-	_, err := s.db.Exec(`INSERT INTO approval_log(time,session,rule,kind,tool,detail,cwd) VALUES(?,?,?,?,?,?,?)`, e.Time, e.Session, e.Rule, e.Kind, e.Tool, e.Detail, e.Cwd)
+	_, err := s.db.Exec(`INSERT INTO approval_log(time,session,agent,rule,kind,tool,detail,cwd) VALUES(?,?,?,?,?,?,?,?)`, e.Time, e.Session, e.Agent, e.Rule, e.Kind, e.Tool, e.Detail, e.Cwd)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "approval log:", err)
 	}
@@ -847,7 +923,7 @@ func (s *Store) logApproval(e ApprovalLog) {
 }
 
 func (s *Store) approvalLog(since time.Time) ([]ApprovalLog, error) {
-	rows, err := s.db.Query(`SELECT time,session,rule,kind,tool,detail,cwd FROM approval_log WHERE time>=? ORDER BY time`, since.UTC().Format(time.RFC3339))
+	rows, err := s.db.Query(`SELECT time,session,agent,rule,kind,tool,detail,cwd FROM approval_log WHERE time>=? ORDER BY time`, since.UTC().Format(time.RFC3339))
 	if err != nil {
 		return nil, err
 	}
@@ -855,7 +931,7 @@ func (s *Store) approvalLog(since time.Time) ([]ApprovalLog, error) {
 	var out []ApprovalLog
 	for rows.Next() {
 		var e ApprovalLog
-		if err := rows.Scan(&e.Time, &e.Session, &e.Rule, &e.Kind, &e.Tool, &e.Detail, &e.Cwd); err != nil {
+		if err := rows.Scan(&e.Time, &e.Session, &e.Agent, &e.Rule, &e.Kind, &e.Tool, &e.Detail, &e.Cwd); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -880,7 +956,8 @@ func (m *Manager) SuggestApprovalRules() ([]ApprovalRule, error) {
 	type k struct{ tool, detail, cwd string }
 	count := map[k]int{}
 	for _, e := range log {
-		if e.Rule == "" && e.Kind == "tool" {
+		// No rule matches an agy request yet: its approvals are only kept.
+		if e.Rule == "" && e.Kind == "tool" && e.Agent != "agy" {
 			count[k{e.Tool, e.Detail, e.Cwd}]++
 		}
 	}
