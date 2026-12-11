@@ -66,6 +66,14 @@ func (m *Manager) metadataKey(agent, cwd string, usageOnly bool) string {
 // readMetadata: capabilities from the cache (see above), or quotas
 // (usageOnly) read again when older than a minute or when asked to.
 func (m *Manager) readMetadata(agent, cwd string, refresh, usageOnly bool) metadata {
+	v := m.readMetadataKept(agent, cwd, refresh, usageOnly)
+	if agent == "agy" && len(v.Permissions) > 0 {
+		v.Permissions = agyPermissionChoices()
+	}
+	return v
+}
+
+func (m *Manager) readMetadataKept(agent, cwd string, refresh, usageOnly bool) metadata {
 	key := m.metadataKey(agent, cwd, usageOnly)
 	if usageOnly {
 		m.metaMu.Lock()

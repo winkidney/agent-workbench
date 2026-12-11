@@ -1802,3 +1802,155 @@ func TestAgyHistoryFallbackIsReused(t *testing.T) {
 		t.Fatalf("agy was tried %d times after the wait", tries)
 	}
 }
+
+// Full access: agy runs in its auto mode and the workbench allows every
+// request itself, edits too, in Plan too, and logs them.
+func TestAgyFullAccessAllowsEverything(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	perm := func(id, kind string) map[string]any {
+		return map[string]any{"jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": map[string]any{
+			"sessionId": "conv-f",
+			"toolCall":  map[string]any{"toolCallId": "tc-" + id, "kind": kind, "title": kind, "rawInput": map[string]any{"CommandLine": "rm -rf build", "Path": "/w/" + id + ".go"}},
+			"options":   []any{map[string]any{"kind": "allow_once", "optionId": "allow"}, map[string]any{"kind": "reject_once", "optionId": "deny"}},
+		}}
+	}
+	var proc *fakeAgyProc
+	m, err := NewManager(store, func(s Session, msg func(map[string]any), exit func(error)) (Process, error) {
+		proc = &fakeAgyProc{onInput: func(in map[string]any) {
+			id := in["id"]
+			switch str(in["method"]) {
+			case "initialize":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"protocolVersion": 1}})
+			case "session/new":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"sessionId": "conv-f", "modes": map[string]any{"currentModeId": "auto"}}})
+			case "session/set_mode", "session/set_config_option":
+				msg(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{}})
+			case "session/prompt":
+				go func() {
+					msg(perm("p1", "execute"))
+					msg(perm("p2", "edit"))
+				}()
+			}
+		}}
+		return proc, nil
+	}, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := m.CreateSession("agy", dir, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Send(s.ID, "do it"); err != nil {
+		t.Fatal(err)
+	}
+	// Asked under Auto, the requests wait; switching to Full access lets
+	// them through.
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		m.mu.Lock()
+		n := len(m.find("agy:conv-f").pending)
+		m.mu.Unlock()
+		if n == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waiting requests: %d", n)
+		}
+	}
+	if err := m.SetOptions("agy:conv-f", Options{Mode: "default", Permissions: "full-access"}); err != nil {
+		t.Fatal(err)
+	}
+	replies := func() map[string]string {
+		proc.mu.Lock()
+		defer proc.mu.Unlock()
+		out := map[string]string{}
+		for _, in := range proc.inputs {
+			if id := str(in["id"]); id != "" && in["result"] != nil {
+				out[id] = str(obj(obj(in["result"])["outcome"])["optionId"])
+			}
+		}
+		return out
+	}
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		got := replies()
+		if got["p1"] == "allow" && got["p2"] == "allow" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("full access should allow both requests: %v", got)
+		}
+	}
+	proc.mu.Lock()
+	mode := ""
+	for _, in := range proc.inputs {
+		if str(in["method"]) == "session/set_mode" {
+			mode = str(obj(in["params"])["modeId"])
+		}
+	}
+	proc.mu.Unlock()
+	if mode != "" || agyModeID(Options{Permissions: "full-access"}) != "auto" {
+		t.Fatalf("full access runs in agy's auto mode, set %q", mode)
+	}
+	m.mu.Lock()
+	r := m.find("agy:conv-f")
+	pending := len(r.pending)
+	m.mu.Unlock()
+	if pending != 0 {
+		t.Fatalf("pending=%d", pending)
+	}
+	m.receive(r.session.ID, r.generation, map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "conv-f", "update": map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "auto"}}})
+	m.receive(r.session.ID, r.generation, map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "conv-f", "update": map[string]any{"sessionUpdate": "config_option_update", "configOptions": []any{map[string]any{"id": "mode", "currentValue": "auto"}}}}})
+	m.mu.Lock()
+	effective := r.effective.Permissions
+	m.mu.Unlock()
+	if effective != "full-access" {
+		t.Fatalf("effective=%q", effective)
+	}
+	// In Plan, an edit is allowed too.
+	if err := m.SetOptions(r.session.ID, Options{Mode: "plan", Permissions: "full-access"}); err != nil {
+		t.Fatal(err)
+	}
+	m.receive(r.session.ID, r.generation, perm("p3", "edit"))
+	if got := replies()["p3"]; got != "allow" {
+		t.Fatalf("plan with full access: %q", got)
+	}
+	m.receive(r.session.ID, r.generation, map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "conv-f", "update": map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "plan"}}})
+	m.mu.Lock()
+	effective = r.effective.Permissions
+	m.mu.Unlock()
+	if effective != "full-access" {
+		t.Fatalf("plan: effective=%q", effective)
+	}
+	log, err := m.ApprovalLogSince(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(log) != 3 {
+		t.Fatalf("log: %+v", log)
+	}
+	for _, e := range log {
+		if e.Rule != AgyFullAccessRule || e.Agent != "agy" {
+			t.Fatalf("log: %+v", log)
+		}
+	}
+}
+
+// Capabilities kept by an older build offer the current permissions.
+func TestAgyKeptCapabilitiesOfferFullAccess(t *testing.T) {
+	m, _ := fixture(t)
+	cwd := t.TempDir()
+	key := m.metadataKey("agy", cwd, false)
+	old := metadata{Models: []any{}, Modes: []any{}, Permissions: []any{map[string]any{"id": "manual", "name": "Ask"}, map[string]any{"id": "auto", "name": "Auto"}}}
+	if err := m.store.cacheSet(keptMetadataPrefix+key, keptMetadata{Agent: "agy", Cwd: cwd, Meta: old}); err != nil {
+		t.Fatal(err)
+	}
+	got := m.readMetadata("agy", cwd, false, false).Permissions
+	if len(got) != 4 || str(obj(got[3])["id"]) != "full-access" {
+		t.Fatalf("permissions: %v", got)
+	}
+}

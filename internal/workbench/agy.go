@@ -63,21 +63,70 @@ func agyPermissionOptions(modeID string) (string, string) {
 	return "default", modeID
 }
 
-// agyPlanAutoAllows reports whether the workbench answers a permission
-// request itself (m.mu held). ACP has one mode, so Plan replaces the chosen
-// permissions, and agy's plan mode asks before every command, even "ls".
-// With Auto chosen, everything but a file change is allowed, as in auto mode.
-func (m *Manager) agyPlanAutoAllows(r *runtime, request map[string]any) bool {
+// agyAllowsItself names why the workbench answers a permission request
+// itself, "" when the user does (m.mu held). Full access, which agy's ACP
+// has no mode for (it runs in auto mode), allows every request, in Plan too.
+// ACP has one mode, so Plan replaces the chosen permissions, and agy's plan
+// mode asks before every command, even "ls": with Auto chosen, everything
+// but a file change is allowed, as in auto mode.
+func (m *Manager) agyAllowsItself(r *runtime, request map[string]any) string {
 	o := m.options(r.session.ID)
+	if o.Permissions == agyFullAccess {
+		return AgyFullAccessRule
+	}
 	if o.Mode != "plan" || o.Permissions != "auto" {
-		return false
+		return ""
 	}
 	switch str(obj(obj(request["params"])["toolCall"])["kind"]) {
 	case "edit", "delete", "move":
-		return false
+		return ""
 	}
-	return true
+	return AgyPlanAutoRule
 }
+
+// agyAllowWaiting allows the permission requests waiting for the user when
+// the session is switched to Full access (m.mu held); agy's questions still
+// wait.
+func (m *Manager) agyAllowWaiting(r *runtime) {
+	for key, v := range r.pending {
+		req, _ := v.(map[string]any)
+		if req == nil || str(req["method"]) != "session/request_permission" {
+			continue
+		}
+		if m.replyLocked(r, key, "allow", "", nil, nil, "") == nil {
+			d := describeAgyRequest(req)
+			m.store.logApproval(ApprovalLog{Session: r.session.ID, Agent: "agy", Rule: AgyFullAccessRule, Kind: "tool", Tool: d.tool, Detail: requestSummary(d), Cwd: r.session.Cwd})
+		}
+	}
+}
+
+// agyShowFullAccess: agy reports Full access as its auto mode (or plan),
+// which the session shows as Full access while chosen (m.mu held).
+func (m *Manager) agyShowFullAccess(r *runtime) {
+	if (r.effective.Permissions == "auto" || r.effective.Mode == "plan") && m.options(r.session.ID).Permissions == agyFullAccess {
+		r.effective.Permissions = agyFullAccess
+	}
+}
+
+// agyPermissionChoices are the permissions an agy session offers: the
+// workbench's list, not agy's, so capabilities kept from an older build get
+// the current one (readMetadata).
+func agyPermissionChoices() []any {
+	var out []any
+	for _, p := range []struct{ id, name string }{
+		{"manual", "Ask"},
+		{"accept-edits", "Accept edits"},
+		{"auto", "Auto"},
+		{agyFullAccess, "Full access"},
+	} {
+		out = append(out, map[string]any{"id": p.id, "name": p.name})
+	}
+	return out
+}
+
+// agyFullAccess is the workbench's permission choice that allows every agy
+// request (agyAllowsItself).
+const agyFullAccess = "full-access"
 
 // agyModeID maps workbench Mode and Permissions to an ACP mode id.
 func agyModeID(o Options) string {
@@ -87,7 +136,7 @@ func agyModeID(o Options) string {
 	switch o.Permissions {
 	case "accept-edits", "acceptEdits":
 		return "accept-edits"
-	case "auto":
+	case "auto", agyFullAccess:
 		return "auto"
 	case "manual", "default":
 		return "default"
@@ -319,6 +368,7 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 				return
 			}
 			r.effective = agySessionOptions(res)
+			m.agyShowFullAccess(r)
 			// A new agy process (a start, or a wake from sleep) has only
 			// what it reports: options applied to the last one are sent
 			// again where they differ (agySyncOptions).
@@ -398,11 +448,11 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 
 	// Agent-to-client requests (approvals and questions).
 	if v["id"] != nil && method != "" {
-		if method == "session/request_permission" && m.agyPlanAutoAllows(r, v) {
+		if rule := m.agyAllowsItself(r, v); method == "session/request_permission" && rule != "" {
 			if rep, err := agyPermissionReply(v, "allow"); err == nil {
 				if r.proc.Input(rep) == nil {
 					d := describeAgyRequest(v)
-					m.store.logApproval(ApprovalLog{Session: r.session.ID, Agent: "agy", Rule: AgyPlanAutoRule, Kind: "tool", Tool: d.tool, Detail: requestSummary(d), Cwd: r.session.Cwd})
+					m.store.logApproval(ApprovalLog{Session: r.session.ID, Agent: "agy", Rule: rule, Kind: "tool", Tool: d.tool, Detail: requestSummary(d), Cwd: r.session.Cwd})
 				}
 				return
 			}
@@ -445,9 +495,11 @@ func (m *Manager) agyReceive(r *runtime, v map[string]any) {
 			}
 		case "config_option_update":
 			r.effective = agyConfigOptionsApply(r.effective, asList(update["configOptions"]))
+			m.agyShowFullAccess(r)
 		case "current_mode_update":
 			if mode := str(update["currentModeId"]); mode != "" {
 				r.effective.Mode, r.effective.Permissions = agyPermissionOptions(mode)
+				m.agyShowFullAccess(r)
 			}
 		case "usage_update":
 			used, _ := update["used"].(float64)

@@ -18,10 +18,11 @@ const approvalsUsage = `usage:
 
 log lists the approvals of the last days, with the session's agent
 (claude, codex, agy; - for a routine): by a rule of shared/approvals.toml
-(its id), by agy's Plan with Auto (agy-plan-auto), or by hand. suggest
-prints, as [[rule]] tables, what was approved by hand three times or more
-in the last 7 days and no rule allows yet, leaving out agy's requests (no
-rule matches them yet): rules to propose to the user, never to add unasked.
+(its id), by agy's Plan with Auto (agy-plan-auto) or Full access
+(agy-full-access), or by hand. suggest prints, as [[rule]] tables, what
+was approved by hand three times or more in the last 7 days and no rule
+allows yet, leaving out agy's requests (no rule matches them yet): rules
+to propose to the user, never to add unasked.
 `
 
 func approvalsCommand(args []string) error {
@@ -68,7 +69,7 @@ func approvalsCommand(args []string) error {
 		by := "by hand"
 		switch e.Rule {
 		case "":
-		case workbench.AgyPlanAutoRule:
+		case workbench.AgyPlanAutoRule, workbench.AgyFullAccessRule:
 			by = e.Rule
 		default:
 			by = "rule " + e.Rule

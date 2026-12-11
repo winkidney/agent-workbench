@@ -69,6 +69,7 @@ const NAMES: Partial<Record<keyof Options, Record<string, string>>> = {
     ":workspace": "Workspace",
     "auto-review": "Auto-review",
     ":danger-full-access": "Full access",
+    "full-access": "Full access",
     manual: "Ask",
     acceptEdits: "Accept edits",
     "accept-edits": "Accept edits",

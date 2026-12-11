@@ -891,8 +891,12 @@ type ApprovalLog struct {
 }
 
 // AgyPlanAutoRule names, in the log, what agy's Plan with Auto allowed
-// without the user (agyPlanAutoAllows); no rule of approvals.toml.
+// without the user (agyAllowsItself); no rule of approvals.toml.
 const AgyPlanAutoRule = "agy-plan-auto"
+
+// AgyFullAccessRule names, in the log, what an agy session with Full access
+// allowed without the user.
+const AgyFullAccessRule = "agy-full-access"
 
 // migrateApprovalLog adds the agent to a log kept by an older build; its
 // rows take their session's agent.

@@ -114,6 +114,9 @@ func (m *Manager) setOptions(id string, o Options, pursue bool) error {
 		m.mu.Unlock()
 		return err
 	}
+	if r.session.Agent == "agy" && o.Permissions == agyFullAccess {
+		m.agyAllowWaiting(r)
+	}
 	liveCodex := r.session.Agent == "codex" && r.proc != nil && r.ready
 	liveAgy := r.session.Agent == "agy" && r.proc != nil && r.ready
 	key, thread := r.session.ID, r.session.NativeID
@@ -306,13 +309,7 @@ func (m *Manager) probeMetadata(agent, cwd string, usageOnly bool) metadata {
 			} else {
 				result.Models = models
 			}
-			for _, p := range []struct{ id, name string }{
-				{"manual", "Ask"},
-				{"accept-edits", "Accept edits"},
-				{"auto", "Auto"},
-			} {
-				result.Permissions = append(result.Permissions, map[string]any{"id": p.id, "name": p.name})
-			}
+			result.Permissions = agyPermissionChoices()
 			result.Modes = []any{
 				map[string]any{"mode": "default", "name": "Execute"},
 				map[string]any{"mode": "plan", "name": "Plan"},
