@@ -88,31 +88,29 @@ func (m *Manager) turnEnded(r *runtime, failed bool) {
 	} else if interrupted {
 		reason = "the turn was interrupted"
 	}
-	// Agents' messages steered into this turn: its last reply answers them,
-	// unless they reply themselves. A Claude steer the CLI has not taken in
-	// yet waits for the turn that takes it.
-	if len(r.steeredTags) > 0 {
-		var keep []string
-		for _, tag := range r.steeredTags {
-			if claudeSteerWaiting(r, tag) {
-				keep = append(keep, tag)
-				continue
-			}
-			if end, ok := r.codexSteers[tag]; ok && end == nil {
-				r.codexSteers[tag] = &steerEnd{failed || interrupted, reason, r.reply}
-				continue
-			}
-			go m.messageTurnEnded(tag, id, failed || interrupted, reason, r.reply)
+	// The messages this turn handled, or every one the session has not
+	// replied to when the engine started the turn itself (a background task
+	// ended), keep its last words for the fallback (agent_messages.go). A
+	// turn of the user's or of another message does not: its words are not
+	// for the sender. A Claude steer the CLI has not taken in yet stays for
+	// the turn that takes it.
+	var handled, keep []string
+	for _, tag := range append([]string{r.routineRun}, r.steeredTags...) {
+		if !strings.HasPrefix(tag, msgTag) {
+			continue
 		}
-		r.steeredTags = keep
+		if claudeSteerWaiting(r, tag) {
+			keep = append(keep, tag)
+			continue
+		}
+		handled = append(handled, strings.TrimPrefix(tag, msgTag))
 	}
+	go m.noteLastWords(id, r.reply, reason, handled, r.selfTurn)
+	r.steeredTags, r.selfTurn = keep, false
 	if run := r.routineRun; run != "" {
 		r.routineRun = ""
-		reply := r.reply
-		if strings.HasPrefix(run, msgTag) || strings.HasPrefix(run, repTag) {
-			go m.messageTurnEnded(run, id, failed || interrupted, reason, reply)
-		} else {
-			go m.routineTurnEnded(run, id, failed || interrupted, reason, reply)
+		if !strings.HasPrefix(run, msgTag) && !strings.HasPrefix(run, repTag) {
+			go m.routineTurnEnded(run, id, failed || interrupted, reason, r.reply)
 		}
 		if !failed && !interrupted {
 			r.messageResumed = false

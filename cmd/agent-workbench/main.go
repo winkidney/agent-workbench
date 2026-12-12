@@ -97,9 +97,12 @@ func run() error {
 	if action == "routine" || action == "assistant" || action == "session" {
 		return agentCommand(action, args)
 	}
-	// Agents talking to each other (docs/architecture.md#agent-messages): ask, tell, reply, sessions.
-	if action == "ask" || action == "tell" || action == "reply" || action == "sessions" {
+	// Agents talking to each other (docs/architecture.md#agent-messages): ask, reply, sessions.
+	if action == "ask" || action == "reply" || action == "sessions" {
 		return messageCommand(action, args)
+	}
+	if action == "tell" {
+		return errors.New("tell was removed: every message expects a reply; use agent-workbench ask")
 	}
 	if action == "moss" {
 		return mossCommand(args)

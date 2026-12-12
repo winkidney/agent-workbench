@@ -266,3 +266,26 @@ func list(v any) []any {
 	l, _ := v.([]any)
 	return l
 }
+
+// An agent's message steered into a Claude turn and cancelled goes back to
+// the queue as not delivered: the fallback leaves it alone, and removing it
+// tells its sender.
+func TestACancelledMessageSteerIsQueuedAgain(t *testing.T) {
+	m, p, r := claudeReady(t, "interrupt_send_now_v1", "interrupt_cancel_queued_v1")
+	id := r.session.ID
+	m.store.saveMessage(AgentMessage{ID: "m-c", Kind: "ask", From: "claude:other", FromLabel: "other", To: id, ToSession: id, Status: "queued", Created: time.Now().UTC().Format(time.RFC3339Nano)})
+	m.Send(id, "first")
+	if res, err := m.steerWith(id, "now please", nil, msgTag+"m-c"); err != nil || !res.Steered {
+		t.Fatalf("steer: %+v %v", res, err)
+	}
+	msgWait(t, "working", func() bool { v, _ := m.store.message("m-c"); return v.Status == "working" })
+	msg := sent(p, func(v map[string]any) bool { return obj(v["message"])["content"] == "now please" })
+	m.receive(id, r.generation, map[string]any{"type": "command_lifecycle", "command_uuid": msg["uuid"], "state": "cancelled"})
+	msgWait(t, "queued again", func() bool { v, _ := m.store.message("m-c"); return v.Status == "queued" })
+	m.mu.Lock()
+	tags := r.steeredTags
+	m.mu.Unlock()
+	if len(tags) != 0 {
+		t.Fatalf("tags %v", tags)
+	}
+}

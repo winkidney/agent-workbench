@@ -65,13 +65,13 @@ type runtime struct {
 	// (steer.go), kept with its message to queue again if agy refuses it.
 	agyPrompts []string
 	agySteers  map[string]agySteer
-	// Agents' messages steered into the running turn (steer.go): each is
-	// answered by the end of the turn that took it in, unlike routineRun,
-	// which the turn itself was started for.
+	// Agents' messages steered into the running turn (steer.go): it
+	// handles them too, for the limits on asks (handlingMessages).
 	steeredTags []string
-	// Codex: agents' messages whose turn/steer has not answered yet; set
-	// once the turn ended meanwhile (steer.go).
-	codexSteers map[string]*steerEnd
+	// The running turn was started by the engine itself (a background task
+	// ended, a goal), not by a message: its last words count for the
+	// messages the session has not replied to (noteLastWords).
+	selfTurn bool
 	// Claude: what the CLI advertised on system/init (send-now steering).
 	caps map[string]bool
 	// Claude: steered messages, by uuid, that no turn has answered yet.
@@ -151,6 +151,10 @@ type Manager struct {
 	probeMeta func(agent, cwd string, usageOnly bool) metadata
 	// Agents' messages are read, changed and written under it.
 	msgMu sync.Mutex
+	// Since when each message's receiver has been idle without replying
+	// (agent_messages.go messageFallback), under idleMu.
+	idleMu  sync.Mutex
+	msgIdle map[string]time.Time
 	// When routines began: agents' messages left before then are recovered.
 	started  time.Time
 	mu       sync.Mutex
@@ -669,6 +673,7 @@ func (m *Manager) beginTurn(r *runtime) {
 	r.suggestion = ""
 	r.reply = ""
 	r.turn = true
+	r.selfTurn = false
 	r.interrupted = false
 	m.status(r, "running")
 }
@@ -874,6 +879,7 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 			// each turn while the goal is active, on resume).
 			if !r.turn {
 				m.beginTurn(r)
+				r.selfTurn = true
 			}
 		}
 		switch method {
@@ -974,6 +980,7 @@ func (m *Manager) receive(id string, generation int, v map[string]any) {
 		// reported): they run like the page's.
 		if !r.turn && r.ready && claudeTurnSignal(v) {
 			m.beginTurn(r)
+			r.selfTurn = true
 		}
 		switch str(v["type"]) {
 		case "control_request":
@@ -1448,9 +1455,10 @@ func (m *Manager) stop(id string, sleep, background bool) error {
 		r.routineRun = ""
 		go m.endTagged(run, r.session.ID, "its session was stopped")
 	}
-	for _, tag := range dropSteered(r) {
-		go m.endTagged(tag, r.session.ID, "its session was stopped")
+	if r.turn {
+		go m.noteLastWords(r.session.ID, "", "its session was stopped", nil, true)
 	}
+	r.steeredTags = nil
 	proc := r.proc
 	r.proc = nil
 	r.ready = false
@@ -1515,15 +1523,14 @@ func (m *Manager) exited(id string, generation int, err error) {
 	m.sideExited(r)
 	if run := r.routineRun; run != "" {
 		r.routineRun = ""
-		if strings.HasPrefix(run, msgTag) || strings.HasPrefix(run, repTag) {
-			go m.messageTurnEnded(run, r.session.ID, true, "its agent stopped before the turn ended", "")
-		} else {
+		if !strings.HasPrefix(run, msgTag) && !strings.HasPrefix(run, repTag) {
 			go m.routineTurnEnded(run, r.session.ID, true, "the agent stopped before the turn ended", "")
 		}
 	}
-	for _, tag := range dropSteered(r) {
-		go m.messageTurnEnded(tag, r.session.ID, true, "its agent stopped before the turn ended", "")
+	if r.turn {
+		go m.noteLastWords(r.session.ID, "", "its agent stopped before the turn ended", nil, true)
 	}
+	r.steeredTags = nil
 	// An agent's message first in a queue the engine's exit paused goes
 	// on once by itself (the user did not stop it); again only by the user.
 	if len(r.queue) > 0 && r.queuePaused && !pausedBefore && !r.messageResumed && (strings.HasPrefix(r.queue[0].Routine, msgTag) || strings.HasPrefix(r.queue[0].Routine, repTag)) {

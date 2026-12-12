@@ -18,18 +18,17 @@ import (
 
 const messageUsage = `usage:
   agent-workbench ask TARGET TEXT [--now] [--wait 10m]
-  agent-workbench tell TARGET TEXT [--now]
   agent-workbench reply MESSAGE-ID TEXT
   agent-workbench sessions [--all]
 
 TARGET is an assistant's folder (main or moss for Moss), a session id, or
 the start of one (six characters at least): agent-workbench sessions lists
-them. ask sends a message whose answer comes back to this session as a new
-message (the receiver's last reply in the turn that handles it, or what it
-sends with reply); --wait instead waits here for it, for a caller with no
-session, such as a terminal.
-tell sends one that needs no answer.
-Both wait for the receiver's current turn to end; --now sends the message
+them. ask sends a message; every message expects a reply. The receiver
+sends replies with reply, as often as it needs; each comes back to this
+session as a new message. A receiver that goes idle without ever replying
+has its last reply forwarded, marked automatic. --wait instead waits here
+for the first reply, for a caller with no session, such as a terminal.
+A message waits for the receiver's current turn to end; --now sends it
 into that turn instead (a steer), for what it must see or answer now. A
 receiver waiting for the user's approval still gets it after.
 `
@@ -51,7 +50,7 @@ func messageCommand(action string, args []string) error {
 	if action == "ask" {
 		flags.DurationVar(&wait, "wait", 0, "wait here for the answer, at most this long")
 	}
-	if action == "ask" || action == "tell" {
+	if action == "ask" {
 		flags.BoolVar(&now, "now", false, "into the receiver's running turn, not after it")
 	}
 	if action == "sessions" {
@@ -118,9 +117,9 @@ func messageCommand(action string, args []string) error {
 		}
 		switch v.ReplyStatus {
 		case "undeliverable":
-			fmt.Printf("Answered %s, but its sender's session is gone: the answer is kept with the message.\n", v.ID)
+			fmt.Printf("Replied to %s, but its sender's session is gone: the reply is kept with the message.\n", v.ID)
 		default:
-			fmt.Printf("Answered %s: sent back to %s.\n", v.ID, v.FromLabel)
+			fmt.Printf("Replied to %s: sent back to %s. Reply again with more when you have it.\n", v.ID, v.FromLabel)
 		}
 		return nil
 	}
@@ -128,7 +127,7 @@ func messageCommand(action string, args []string) error {
 		return fmt.Errorf(`%s TARGET "message"`, action)
 	}
 	var res workbench.AgentMessageResult
-	req := workbench.AgentMessageRequest{Caller: c.caller, To: rest[0], Text: strings.Join(rest[1:], " "), Ask: action == "ask", Now: now}
+	req := workbench.AgentMessageRequest{Caller: c.caller, To: rest[0], Text: strings.Join(rest[1:], " "), Now: now}
 	if err := c.call("POST", "messages", req, &res); err != nil {
 		return err
 	}
@@ -143,11 +142,8 @@ func messageCommand(action string, args []string) error {
 	default:
 		fmt.Printf("Sent to %s (message %s).\n", where, res.Message.ID)
 	}
-	if action == "tell" {
-		return nil
-	}
 	if wait == 0 {
-		fmt.Println("Its answer comes back to this session as a new message.")
+		fmt.Println("Its replies come back to this session as new messages.")
 		return nil
 	}
 	// Waiting here: asked often at first, then every few seconds; a restart
@@ -167,14 +163,18 @@ func messageCommand(action string, args []string) error {
 			continue
 		}
 		if v.Status == "answered" || v.Status == "failed" {
-			fmt.Printf("\n%s answered:\n\n%s\n", where, v.Reply)
+			how := "replied"
+			if v.Auto {
+				how = "did not reply; its last words, forwarded automatically"
+			}
+			fmt.Printf("\n%s %s:\n\n%s\n", where, how, v.Reply)
 			if v.Status == "failed" {
 				return errors.New("no answer")
 			}
 			return nil
 		}
 	}
-	return fmt.Errorf("no answer from %s within %s (message %s; it may still come back to this session)", where, wait, res.Message.ID)
+	return fmt.Errorf("no reply from %s within %s (message %s; it may still come back to this session)", where, wait, res.Message.ID)
 }
 
 // mailboxCall leaves a request in the workbench's mailbox and waits for

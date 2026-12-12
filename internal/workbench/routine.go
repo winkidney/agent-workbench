@@ -844,6 +844,8 @@ func (m *Manager) RunRoutines(ctx context.Context) {
 	// memory), once sessions are known.
 	m.started = time.Now()
 	time.AfterFunc(3*time.Second, m.recoverMessages)
+	// Receivers gone idle without replying (agent_messages.go).
+	go m.messageFallbackLoop(ctx.Done())
 	// Installed assistants' catalogs: what they could update, daily.
 	go m.updateLoop(ctx.Done())
 	timer := time.NewTimer(0)

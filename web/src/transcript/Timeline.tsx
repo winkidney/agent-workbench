@@ -887,8 +887,10 @@ function AgentHead({ label }: { label: AgentLabel }) {
     <span className="user-routine user-agent">
       <MessagesSquare size={12} aria-hidden />
       {label.kind === "from"
-        ? `From ${label.who}${label.expects ? " · waits for the answer" : ""}`
-        : `Answer from ${label.who}`}
+        ? `From ${label.who}${label.now ? " · now" : ""}`
+        : label.auto
+          ? `From ${label.who} · automatic: it did not reply`
+          : `Reply from ${label.who}`}
       {gone ? (
         <span className="subtle"> · {gone}</span>
       ) : (

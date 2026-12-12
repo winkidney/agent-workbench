@@ -38,13 +38,13 @@ func TestAskWaitsReplyAndSessions(t *testing.T) {
 	t.Setenv(workbench.EnvDataDir, dir)
 	t.Setenv(workbench.EnvSession, "claude:me")
 	out := captureStdout(t, func() error { return messageCommand("ask", []string{"mail", "Anything", "new?", "--wait", "1m"}) })
-	if asked["to"] != "mail" || asked["text"] != "Anything new?" || asked["ask"] != true || asked["caller"] != "claude:me" {
+	if asked["to"] != "mail" || asked["text"] != "Anything new?" || asked["caller"] != "claude:me" {
 		t.Fatalf("asked %v", asked)
 	}
-	if !strings.Contains(out, "Queued for Mail (message m-1; 1 ahead of it).") || !strings.Contains(out, "Mail answered:\n\nTwo mails.") {
+	if !strings.Contains(out, "Queued for Mail (message m-1; 1 ahead of it).") || !strings.Contains(out, "Mail replied:\n\nTwo mails.") {
 		t.Fatalf("%q", out)
 	}
-	if out := captureStdout(t, func() error { return messageCommand("reply", []string{"m-9", "Done."}) }); !strings.Contains(out, "Answered m-9: sent back to Moss.") {
+	if out := captureStdout(t, func() error { return messageCommand("reply", []string{"m-9", "Done."}) }); !strings.Contains(out, "Replied to m-9: sent back to Moss.") {
 		t.Fatalf("%q", out)
 	}
 	out = captureStdout(t, func() error { return messageCommand("sessions", nil) })
@@ -106,11 +106,21 @@ func TestNowSendsIntoTheRunningTurn(t *testing.T) {
 	})
 	t.Setenv(workbench.EnvDataDir, dir)
 	t.Setenv(workbench.EnvSession, "claude:me")
-	out := captureStdout(t, func() error { return messageCommand("tell", []string{"mail", "Stop", "the", "send", "--now"}) })
-	if told["now"] != true || told["ask"] != false || told["text"] != "Stop the send" {
+	out := captureStdout(t, func() error { return messageCommand("ask", []string{"mail", "Stop", "the", "send", "--now"}) })
+	if told["now"] != true || told["text"] != "Stop the send" {
 		t.Fatalf("told %v", told)
 	}
 	if !strings.Contains(out, "Sent into Mail's current turn (message m-2).") {
 		t.Fatalf("%q", out)
+	}
+}
+
+// tell is gone: every message expects a reply.
+func TestTellIsRemoved(t *testing.T) {
+	saved := os.Args
+	defer func() { os.Args = saved }()
+	os.Args = []string{"agent-workbench", "tell", "mail", "hi"}
+	if err := run(); err == nil || !strings.Contains(err.Error(), "use agent-workbench ask") {
+		t.Fatalf("tell: %v", err)
 	}
 }

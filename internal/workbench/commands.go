@@ -391,6 +391,7 @@ func (m *Manager) codexTurn(id, method string, params map[string]any) error {
 	r.began = time.Now()
 	r.turnOut, r.phase = 0, "requesting"
 	r.turn = true
+	r.selfTurn = false
 	r.interrupted = false
 	m.status(r, "running")
 	m.mu.Unlock()

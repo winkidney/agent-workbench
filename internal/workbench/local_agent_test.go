@@ -178,7 +178,7 @@ func TestAgentSendLabelsTheMessage(t *testing.T) {
 		}
 	}
 	p.mu.Unlock()
-	if !strings.HasPrefix(text, "[From another session: Main: Today · message m-") || !strings.Contains(text, "]\n\nDraft the weekly report\n\n(Workbench: no answer is expected.") {
+	if !strings.HasPrefix(text, "[From another session: Main: Today · message m-") || !strings.Contains(text, "]\n\nDraft the weekly report\n\n(Workbench: the sender is waiting for your reply.") {
 		t.Fatalf("sent %q", text)
 	}
 }

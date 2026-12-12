@@ -715,7 +715,7 @@ func forwardText(who string, msgID string, qs []forwardQuestion) string {
 	if len(qs) > 1 {
 		b.WriteString(", each on its own line starting with its number (1: …)")
 	}
-	b.WriteString("; your last reply in this turn is the answer. If only the user can answer, reply exactly " + leaveToUser + ": the question also waits on their screen.")
+	b.WriteString(". Reply once, with the answer itself and no progress note first (below): your first reply answers it. If only the user can answer, reply exactly " + leaveToUser + ": the question also waits on their screen.")
 	return b.String()
 }
 
@@ -739,7 +739,7 @@ func (m *Manager) forwardQuestion(r *runtime, key, msgID, cwd string, req approv
 	if !waiting {
 		return
 	}
-	res, err := m.AgentAsk(AgentMessageRequest{Caller: sid, To: msg.From, Text: forwardText(a.Name, msgID, req.questions), Ask: true})
+	res, err := m.AgentAsk(AgentMessageRequest{Caller: sid, To: msg.From, Text: forwardText(a.Name, msgID, req.questions)})
 	if err != nil {
 		m.emit(sid, "notice", map[string]any{"text": "The question could not go to the session that asked: " + err.Error(), "tone": "warn"})
 		return

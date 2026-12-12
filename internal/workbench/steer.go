@@ -32,7 +32,7 @@ type steered struct {
 	text   string
 	images []string
 	state  string // the CLI's command_lifecycle state: queued, started
-	// The tag of an agent's message (steeredTags).
+	// The tag of an agent's message: queued with it again if cancelled.
 	routine string
 }
 
@@ -44,9 +44,9 @@ func (m *Manager) SteerWith(id, text string, images []string) (SteerResult, erro
 	return m.steerWith(id, text, images, "")
 }
 
-// steerWith is SteerWith for a message a tag stands for (an agent's ask or
-// tell, agent_messages.go): steered, the tag waits for the end of the turn
-// that took it in (steeredTags); queued instead, it goes with the message.
+// steerWith is SteerWith for a message a tag stands for (an agent's
+// message, agent_messages.go): steered, the message has reached the
+// receiver; queued instead, the tag goes with it.
 func (m *Manager) steerWith(id, text string, images []string, tag string) (SteerResult, error) {
 	if err := checkMessage(text, images); err != nil {
 		return SteerResult{}, err
@@ -110,7 +110,8 @@ func (m *Manager) queueInstead(id, text string, images []string, tag, reason str
 	return SteerResult{Queued: queued, Sent: !queued, Reason: reason}, nil
 }
 
-// steeredTag: a tagged message went into the running turn (m.mu held).
+// steeredTag: a tagged message went into the running turn, which handles
+// it too (handlingMessages) (m.mu held).
 func (m *Manager) steeredTag(r *runtime, tag string) {
 	if tag == "" {
 		return
@@ -119,31 +120,14 @@ func (m *Manager) steeredTag(r *runtime, tag string) {
 	go m.messageStarted(tag)
 }
 
-// unsteeredTag: it did not reach the turn after all (m.mu held).
-func unsteeredTag(r *runtime, tag string) {
-	if tag != "" {
-		r.steeredTags = slices.DeleteFunc(r.steeredTags, func(t string) bool { return t == tag })
+// unsteeredTag: the engine cancelled or refused a steered message, which
+// goes back to the queue with its tag (m.mu held).
+func (m *Manager) unsteeredTag(r *runtime, tag string) {
+	if tag == "" {
+		return
 	}
-}
-
-// steerEnd is how the turn a Codex steer went into ended before turn/steer
-// answered: the message is answered with it once Codex confirms it took it.
-type steerEnd struct {
-	failed        bool
-	reason, reply string
-}
-
-// dropSteered takes the agents' messages steered into the session's turn,
-// Codex steers not confirmed yet included, for the caller to end (m.mu held).
-func dropSteered(r *runtime) []string {
-	tags := slices.Clone(r.steeredTags)
-	for tag := range r.codexSteers {
-		if !slices.Contains(tags, tag) {
-			tags = append(tags, tag)
-		}
-	}
-	r.steeredTags, r.codexSteers = nil, nil
-	return tags
+	r.steeredTags = slices.DeleteFunc(r.steeredTags, func(t string) bool { return t == tag })
+	go m.messageRequeued(tag)
 }
 
 // steerable reports whether the session's turn can take a message now, or
@@ -174,14 +158,6 @@ func (m *Manager) steerCodex(id, text, prepared, tag string, attach []Skill, ima
 		if turnID != "" {
 			// Shown at once, as a sent message is; Codex's own item replaces it.
 			m.emit(r.session.ID, "user", userShown(prepared, pics, map[string]any{"steered": true}))
-			if tag != "" {
-				// Started once Codex takes it (below).
-				r.steeredTags = append(r.steeredTags, tag)
-				if r.codexSteers == nil {
-					r.codexSteers = map[string]*steerEnd{}
-				}
-				r.codexSteers[tag] = nil
-			}
 			m.mu.Unlock()
 			break
 		}
@@ -193,35 +169,18 @@ func (m *Manager) steerCodex(id, text, prepared, tag string, attach []Skill, ima
 	}
 	input := codexInput(attach, prepared, pics)
 	_, err := m.rpc(id, "turn/steer", map[string]any{"threadId": native, "input": input, "expectedTurnId": turnID})
-	// The turn may have ended, or the session stopped, while Codex had not
-	// answered: turnEnded keeps how it ended for the message (codexSteers);
-	// a stop ended the message already.
-	var end *steerEnd
-	inFlight := false
-	m.mu.Lock()
-	if r := m.find(id); r != nil && tag != "" {
-		end, inFlight = r.codexSteers[tag]
-		delete(r.codexSteers, tag)
-		if err != nil {
-			unsteeredTag(r, tag)
-		}
-	}
-	m.mu.Unlock()
 	if err != nil {
 		m.retract(id, prepared)
-		if tag != "" && !inFlight {
-			return SteerResult{}, errors.New("its session stopped")
-		}
 		return m.queueInstead(id, text, images, tag, "Codex did not take it ("+err.Error()+")")
 	}
-	if inFlight {
-		go func() {
-			m.messageStarted(tag)
-			if end != nil {
-				m.messageTurnEnded(tag, id, end.failed, end.reason, end.reply)
-			}
-		}()
+	m.mu.Lock()
+	if r := m.find(id); r != nil && r.turn && r.turnID == turnID {
+		m.steeredTag(r, tag)
+	} else if tag != "" {
+		// The turn ended while Codex took it in: it reached the receiver.
+		go m.messageStarted(tag)
 	}
+	m.mu.Unlock()
 	// A message into the turn answers (or sets aside) Codex's async questions.
 	m.mu.Lock()
 	if r := m.find(id); r != nil {
@@ -255,7 +214,7 @@ func (m *Manager) agyPromptSettled(r *runtime, id string, v map[string]any) bool
 	steer, isSteer := r.agySteers[id]
 	delete(r.agySteers, id)
 	if isSteer && v["error"] != nil {
-		unsteeredTag(r, steer.item.Routine)
+		m.unsteeredTag(r, steer.item.Routine)
 		m.emit(r.session.ID, "retract", map[string]any{"text": steer.shown})
 		r.queue = append([]queued{steer.item}, r.queue...)
 		m.emitQueue(r)
@@ -304,7 +263,6 @@ func (m *Manager) steerAgy(id, text, prepared, tag string, images []string, pics
 		r.agySteers = map[string]agySteer{}
 	}
 	r.agySteers[prompt] = agySteer{item: queued{ID: token()[:12], Text: text, Images: images, Routine: tag}, shown: prepared}
-	m.steeredTag(r, tag)
 	m.emit(r.session.ID, "user", userShown(prepared, pics, map[string]any{"steered": true}))
 	err := r.proc.Input(map[string]any{
 		"jsonrpc": "2.0",
@@ -318,11 +276,11 @@ func (m *Manager) steerAgy(id, text, prepared, tag string, images []string, pics
 	if err != nil {
 		r.agyPrompts = r.agyPrompts[:len(r.agyPrompts)-1]
 		delete(r.agySteers, prompt)
-		unsteeredTag(r, tag)
 		m.mu.Unlock()
 		m.retract(id, prepared)
 		return m.queueInstead(id, text, images, tag, "Antigravity did not take it ("+err.Error()+")")
 	}
+	m.steeredTag(r, tag)
 	userActed(r)
 	m.syncAttention(r)
 	m.mu.Unlock()
@@ -341,14 +299,14 @@ func (m *Manager) steerClaude(id, text, prepared, tag string, images []string, p
 		r.steering = map[string]*steered{}
 	}
 	r.steering[u] = &steered{text: prepared, images: images, routine: tag}
-	m.steeredTag(r, tag)
 	// Claude does not echo the message on its stream; history shows it later.
 	// The uuid lets the page offer send-now while it waits.
 	m.emit(r.session.ID, "user", userShown(prepared, pics, map[string]any{"steered": true, "uuid": u, "sendNow": r.caps["interrupt_send_now_v1"]}))
 	err := r.proc.Input(map[string]any{"type": "user", "uuid": u, "message": map[string]any{"role": "user", "content": claudeContent(prepared, pics)}, "parent_tool_use_id": nil, "session_id": r.session.NativeID})
 	if err != nil {
 		delete(r.steering, u)
-		unsteeredTag(r, tag)
+	} else {
+		m.steeredTag(r, tag)
 	}
 	m.mu.Unlock()
 	if err != nil {
@@ -410,7 +368,7 @@ func (m *Manager) claudeLifecycle(r *runtime, v map[string]any) {
 		delete(r.steering, u)
 	case "cancelled":
 		delete(r.steering, u)
-		unsteeredTag(r, s.routine)
+		m.unsteeredTag(r, s.routine)
 		r.queue = append([]queued{{ID: token()[:12], Text: s.text, Images: s.images, Routine: s.routine}}, r.queue...)
 		r.queuePaused = true
 		m.emitQueue(r)
@@ -448,10 +406,19 @@ func (m *Manager) SteerQueued(id, qid string) (SteerResult, error) {
 	}
 	m.emitQueue(r)
 	m.mu.Unlock()
-	res, err := m.SteerWith(id, item.Text, item.Images)
-	if err == nil && item.Routine != "" {
-		// Put into the running turn: that turn answers it, unless it
-		// answers something else already.
+	// An agent's message or reply keeps its tag: it has reached the
+	// receiver once steered, and goes back to the queue with it otherwise.
+	message := strings.HasPrefix(item.Routine, msgTag) || strings.HasPrefix(item.Routine, repTag)
+	var res SteerResult
+	var err error
+	if message {
+		res, err = m.steerWith(id, item.Text, item.Images, item.Routine)
+	} else {
+		res, err = m.SteerWith(id, item.Text, item.Images)
+	}
+	if err == nil && item.Routine != "" && !message {
+		// A routine's run put into the running turn: that turn answers it,
+		// unless it answers something else already.
 		m.mu.Lock()
 		if r := m.find(id); r != nil && r.routineRun == "" {
 			r.routineRun = item.Routine

@@ -5,16 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 )
 
-// Agents asking and telling each other (docs/architecture.md#agent-messages). A message has an id and
-// its sender's session; the receiver's answer at the end of the turn that
-// handled an ask goes back to that session (or `reply` sends one). The
-// queue tags a message with "msg:<id>" (an ask or tell) or "rep:<id>" (a
-// reply), as it tags a routine's run, so the turn that handles it is known.
+// Agents asking each other (docs/architecture.md#agent-messages). A message
+// has an id and its sender's session, and always expects a reply: the
+// receiver sends it with `reply`, as often as it needs. A receiver that goes
+// idle without ever replying has its last words forwarded, marked automatic
+// (messageFallback). The queue tags a message with "msg:<id>" (a message) or
+// "rep:<id>" (a reply), as it tags a routine's run, so the turn that handles
+// it is known.
 
 const (
 	// The caller a background run of an assistant names (no session).
@@ -36,12 +39,16 @@ const (
 	// Messages a session may send in messageRateWindow.
 	messageRateMax    = 30
 	messageRateWindow = 10 * time.Minute
+	// How long a receiver that never replied stays idle before its last
+	// words go to the sender, and how often that is checked.
+	messageIdleWait   = time.Minute
+	messageSweepEvery = 20 * time.Second
 )
 
 // AgentMessage is one message an agent sent another, and its answer.
 type AgentMessage struct {
 	ID string `json:"id"`
-	// ask (an answer goes back) or tell.
+	// Always ask (older records may say tell: no reply was expected).
 	Kind      string `json:"kind"`
 	From      string `json:"from,omitempty"`
 	FromLabel string `json:"fromLabel"`
@@ -54,10 +61,11 @@ type AgentMessage struct {
 	ToLabel   string `json:"toLabel"`
 	ToSession string `json:"toSession,omitempty"`
 	Text      string `json:"text"`
-	// queued | working | answered | failed | told | undeliverable
+	// queued | working (delivered, no reply yet) | answered | failed |
+	// undeliverable (older records: told)
 	Status string `json:"status"`
-	// The answer, and how it went back: "" | queued | delivered |
-	// undeliverable.
+	// The replies, one after another, and how the last went back: "" |
+	// queued | delivered | undeliverable.
 	Reply       string `json:"reply,omitempty"`
 	ReplyStatus string `json:"replyStatus,omitempty"`
 	// Where the answer went (the sender's session, or its assistant's
@@ -75,6 +83,17 @@ type AgentMessage struct {
 	Held bool `json:"held,omitempty"`
 	// Sent with --now: steered into the receiver's running turn, if one ran.
 	Now bool `json:"now,omitempty"`
+	// Until it replies, the receiver's last reply of its latest turn, and
+	// how that turn ended when it did not end well: what the fallback
+	// forwards.
+	LastWords string `json:"lastWords,omitempty"`
+	LastEnd   string `json:"lastEnd,omitempty"`
+	// The reply is the receiver's last words, forwarded because it went
+	// idle without replying.
+	Auto bool `json:"auto,omitempty"`
+	// The last reply as its sender gets it, sent again after a restart
+	// while it was on its way.
+	Outgoing string `json:"outgoing,omitempty"`
 }
 
 func (s *Store) saveMessage(v AgentMessage) error {
@@ -141,12 +160,11 @@ func (m *Manager) updateMessage(id string, change func(*AgentMessage)) (AgentMes
 	return v, m.store.saveMessage(v)
 }
 
-// AgentMessageRequest is an ask or a tell from an agent.
+// AgentMessageRequest is a message from an agent.
 type AgentMessageRequest struct {
 	Caller string `json:"caller"`
 	To     string `json:"to"`
 	Text   string `json:"text"`
-	Ask    bool   `json:"ask"`
 	// Now: into the receiver's running turn (a steer) rather than after it.
 	Now bool `json:"now,omitempty"`
 }
@@ -160,8 +178,8 @@ type AgentMessageResult struct {
 	Ahead int    `json:"ahead,omitempty"`
 }
 
-// AgentAsk sends an ask (an answer comes back) or a tell to an assistant or
-// a session.
+// AgentAsk sends a message, which expects a reply, to an assistant or a
+// session.
 func (m *Manager) AgentAsk(req AgentMessageRequest) (AgentMessageResult, error) {
 	text := strings.TrimSpace(req.Text)
 	if text == "" {
@@ -171,10 +189,7 @@ func (m *Manager) AgentAsk(req AgentMessageRequest) (AgentMessageResult, error) 
 		return AgentMessageResult{}, fmt.Errorf("the message: at most %d bytes", agentMessageMax)
 	}
 	from, fromOK := m.callerSession(req.Caller)
-	v := AgentMessage{ID: "m-" + token()[:8], Kind: "tell", Text: text, Created: time.Now().UTC().Format(time.RFC3339Nano), Now: req.Now}
-	if req.Ask {
-		v.Kind = "ask"
-	}
+	v := AgentMessage{ID: "m-" + token()[:8], Kind: "ask", Text: text, Created: time.Now().UTC().Format(time.RFC3339Nano), Now: req.Now}
 	v.FromLabel = "a terminal"
 	if dir, ok := strings.CutPrefix(req.Caller, backgroundCaller); ok {
 		// A background run: no session to answer to; ask --wait takes the
@@ -326,22 +341,15 @@ func (m *Manager) assistantAt(cwd string) (Assistant, bool) {
 }
 
 // messageHeader starts what the receiver gets: who sent it, its id, and
-// how to answer.
+// how to reply.
 func messageHeader(v AgentMessage) string {
 	label := strings.ReplaceAll(strings.ReplaceAll(v.FromLabel, "]", ")"), "\n", " ")
 	head := agentMessagePrefix + label + " · message " + v.ID
-	note := "(Workbench: no answer is expected. To answer anyway: \"$AGENT_WORKBENCH_BIN\" reply " + v.ID + " \"…\")"
-	if v.Kind == "ask" {
-		head += " · reply expected"
-		note = "(Workbench: your last reply in this turn goes back to the sender as your answer, so write it for them. To answer separately or later: \"$AGENT_WORKBENCH_BIN\" reply " + v.ID + " \"…\")"
-		if v.Now {
-			note = "(Workbench: the sender needs this now, so it may reach you in the middle of other work. Answer it first with \"$AGENT_WORKBENCH_BIN\" reply " + v.ID + " \"…\", then carry on with what you were doing; if you do not, your last reply in this turn goes back to the sender as your answer.)"
-		}
-	} else if v.Now {
-		note = "(Workbench: sent now, so it may reach you in the middle of other work: take it into account and carry on. No answer is expected. To answer anyway: \"$AGENT_WORKBENCH_BIN\" reply " + v.ID + " \"…\")"
-	}
+	reply := "\"$AGENT_WORKBENCH_BIN\" reply " + v.ID + " \"…\""
+	note := "(Workbench: the sender is waiting for your reply. Send it with " + reply + ": the text of your turn does not reach the sender. Reply as often as you need (for example progress first, then the result), and always send the final result when you are done. If you finish without ever replying, your last reply is forwarded to the sender, marked as automatic.)"
 	if v.Now {
 		head += " · now"
+		note = "(Workbench: the sender needs this now, so it may reach you in the middle of other work: reply first with " + reply + ", then carry on with what you were doing. The text of your turn does not reach the sender. Reply as often as you need, and always send the final result when you are done. If you finish without ever replying, your last reply is forwarded to the sender, marked as automatic.)"
 	}
 	return head + "]\n\n" + v.Text + "\n\n" + note
 }
@@ -402,7 +410,7 @@ type handled struct {
 
 // handlingMessages are the messages the session's current turn handles:
 // the one it was started for, if any, and those sent --now into it; answer
-// says the turn handles the answer to it (the session asked it) rather than
+// says the turn handles a reply to it (the session asked it) rather than
 // the message itself.
 func (m *Manager) handlingMessages(session string) []handled {
 	m.mu.Lock()
@@ -432,17 +440,17 @@ func (m *Manager) continuousDir(dir string) bool {
 }
 
 // endTagged ends what a queue's tag stands for when its message never gets
-// a turn (removed, stopped, its session deleted): a routine run fails, an
-// ask's sender is told, an answer is marked as not delivered.
+// a turn (removed, stopped, its session deleted): a routine run fails, a
+// message's sender is told, a reply is marked as not delivered. A message
+// the receiver already got is left to the fallback (messageFallback).
 func (m *Manager) endTagged(tag, session, reason string) {
 	switch {
 	case strings.HasPrefix(tag, msgTag):
 		id := strings.TrimPrefix(tag, msgTag)
-		if v, err := m.store.message(id); err == nil && v.Kind == "tell" {
-			m.updateMessage(id, func(x *AgentMessage) { x.Status = "undeliverable" })
+		if v, err := m.store.message(id); err != nil || v.Status != "queued" {
 			return
 		}
-		m.messageTurnEnded(tag, session, true, reason, "")
+		m.sendAnswer(id, session, fmt.Sprintf("(Workbench: not delivered: %s. Its session is %s; ask again, or tell the user.)", reason, shortID(session)), "failed", false)
 	case strings.HasPrefix(tag, repTag):
 		m.updateMessage(strings.TrimPrefix(tag, repTag), func(x *AgentMessage) { x.ReplyStatus = "undeliverable" })
 	default:
@@ -450,16 +458,14 @@ func (m *Manager) endTagged(tag, session, reason string) {
 	}
 }
 
-// messageStarted: a turn began with a tagged message (manager.go send).
+// messageStarted: a tagged message reached the receiver (a turn began with
+// it, manager.go send, or a steer took it in, steer.go).
 func (m *Manager) messageStarted(tag string) {
 	switch {
 	case strings.HasPrefix(tag, msgTag):
 		m.updateMessage(strings.TrimPrefix(tag, msgTag), func(v *AgentMessage) {
 			if v.Status == "queued" {
 				v.Status = "working"
-				if v.Kind == "tell" {
-					v.Status = "told"
-				}
 			}
 		})
 	case strings.HasPrefix(tag, repTag):
@@ -471,28 +477,138 @@ func (m *Manager) messageStarted(tag string) {
 	}
 }
 
-// messageTurnEnded: the turn that handled a message ended. An ask nobody
-// answered with `reply` gets the turn's last reply sent back; a turn that
-// failed sends back why.
-func (m *Manager) messageTurnEnded(tag, session string, failed bool, reason, reply string) {
-	if !strings.HasPrefix(tag, msgTag) {
+// noteLastWords: a turn of the session ended (or its agent stopped) with
+// reply as its last words; end says how, when it did not end well. Kept
+// for the fallback with the messages ids (those the turn handled) and,
+// with all (a turn the engine started itself, a stop), every message the
+// session got and has not replied to. reply "" keeps earlier words.
+func (m *Manager) noteLastWords(session, reply, end string, ids []string, all bool) {
+	if !all && len(ids) == 0 {
 		return
 	}
-	id := strings.TrimPrefix(tag, msgTag)
-	v, err := m.store.message(id)
-	if err != nil || v.Kind != "ask" || v.Status == "answered" || v.Status == "failed" {
-		return
-	}
-	answer := strings.TrimSpace(reply)
-	status := "answered"
-	if failed || answer == "" {
-		status = "failed"
-		if reason == "" {
-			reason = "it ended its turn without an answer"
+	open, _ := m.store.messagesWhere(`json_extract(data,'$.toSession')=? AND json_extract(data,'$.status') IN ('queued','working')`, session)
+	reply = strings.TrimSpace(reply)
+	for _, v := range open {
+		handled := slices.Contains(ids, v.ID)
+		if !handled && (!all || v.Status != "working") {
+			continue
 		}
-		answer = fmt.Sprintf("(Workbench: no answer: %s. Its session is %s; ask again, or tell the user.)", reason, shortID(session))
+		m.updateMessage(v.ID, func(x *AgentMessage) {
+			if x.Status == "queued" && handled {
+				// Its turn ended before messageStarted ran.
+				x.Status = "working"
+			}
+			if x.Status != "working" {
+				return
+			}
+			if reply != "" {
+				x.LastWords = reply
+			}
+			x.LastEnd = end
+		})
 	}
-	m.sendAnswer(id, session, answer, status)
+}
+
+// messageRequeued: a message steered into a turn went back to the queue
+// (the engine cancelled or refused it): it has not reached the receiver.
+func (m *Manager) messageRequeued(tag string) {
+	id, ok := strings.CutPrefix(tag, msgTag)
+	if !ok {
+		return
+	}
+	m.updateMessage(id, func(v *AgentMessage) {
+		if v.Status == "working" && v.Reply == "" {
+			v.Status = "queued"
+		}
+	})
+}
+
+// messageFallbackLoop forwards, until done, the last words of receivers
+// gone idle without replying.
+func (m *Manager) messageFallbackLoop(done <-chan struct{}) {
+	t := time.NewTicker(messageSweepEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case now := <-t.C:
+			m.messageFallback(now)
+		}
+	}
+}
+
+// messageFallback: a message whose receiver has been idle (receiverIdle)
+// for messageIdleWait and never replied gets the receiver's last words as
+// its reply, marked automatic, once. A reply sent later still goes back.
+func (m *Manager) messageFallback(now time.Time) {
+	// A week back, as recoverMessages: older ones were left by earlier
+	// versions, whose senders stopped waiting long ago.
+	since := now.Add(-7 * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
+	list, err := m.store.messagesWhere(`created>? AND json_extract(data,'$.kind')='ask' AND json_extract(data,'$.status')='working'`, since)
+	if err != nil {
+		return
+	}
+	var due []AgentMessage
+	m.idleMu.Lock()
+	if m.msgIdle == nil {
+		m.msgIdle = map[string]time.Time{}
+	}
+	open := map[string]bool{}
+	for _, v := range list {
+		open[v.ID] = true
+		if !m.receiverIdle(v.ToSession) {
+			delete(m.msgIdle, v.ID)
+			continue
+		}
+		since, seen := m.msgIdle[v.ID]
+		if !seen {
+			m.msgIdle[v.ID] = now
+			continue
+		}
+		if now.Sub(since) >= messageIdleWait {
+			delete(m.msgIdle, v.ID)
+			due = append(due, v)
+		}
+	}
+	for id := range m.msgIdle {
+		if !open[id] {
+			delete(m.msgIdle, id)
+		}
+	}
+	m.idleMu.Unlock()
+	for _, v := range due {
+		m.forwardLastWords(v)
+	}
+}
+
+// receiverIdle: nothing of the session's runs or waits to run: no turn,
+// no engine starting, no message in a queue that goes on by itself, no
+// request waiting for the user and no background work. A session not
+// loaded (asleep, stopped, deleted, or from before a restart) is idle.
+func (m *Manager) receiverIdle(session string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.find(session)
+	if r == nil || r.proc == nil {
+		return true
+	}
+	return r.ready && !r.turn && (len(r.queue) == 0 || r.queuePaused) && len(r.pending) == 0 && backgroundOf(r) == 0
+}
+
+// forwardLastWords sends a message's receiver's last words to its sender,
+// marked automatic.
+func (m *Manager) forwardLastWords(v AgentMessage) {
+	who := strings.ReplaceAll(v.ToLabel, "\n", " ")
+	ended := ""
+	if v.LastEnd != "" {
+		ended = " Its last turn: " + v.LastEnd + "."
+	}
+	answer := "(Workbench: " + who + " went idle without replying and said nothing." + ended + " Its session is " + shortID(v.ToSession) + "; ask again, or tell the user.)"
+	if words := strings.TrimSpace(v.LastWords); words != "" {
+		answer = words + "\n\n(Workbench: " + who + " went idle without replying with reply, so this is its last reply, forwarded automatically: it may be incomplete or not written for you." + ended + " Its session is " + shortID(v.ToSession) + "; a reply it sends later still comes here.)"
+	}
+	m.sendAnswer(v.ID, v.ToSession, answer, "answered", true)
 }
 
 // AgentReply answers a message: sent back to its sender's session.
@@ -515,15 +631,17 @@ func (m *Manager) AgentReply(caller, id, text string) (AgentMessage, error) {
 		}
 		session = s.ID
 	}
-	return m.sendAnswer(v.ID, session, text, "answered")
+	return m.sendAnswer(v.ID, session, text, "answered", false)
 }
 
-// sendAnswer sends an answer back to where the message came from: the
+// sendAnswer sends a reply back to where the message came from: the
 // sender's session; when that is gone or an earlier topic of a continuous
-// assistant, that assistant's current topic.
-func (m *Manager) sendAnswer(id, from, answer, status string) (AgentMessage, error) {
+// assistant, that assistant's current topic. auto: the receiver's last
+// words, forwarded because it went idle without replying; dropped when a
+// reply came meanwhile.
+func (m *Manager) sendAnswer(id, from, answer, status string, auto bool) (AgentMessage, error) {
 	v, err := m.store.message(id)
-	if err != nil {
+	if err != nil || auto && v.Status != "working" {
 		return v, err
 	}
 	// An answer to a question sent back to this session (docs/architecture.md#standing-approvals): it
@@ -533,9 +651,9 @@ func (m *Manager) sendAnswer(id, from, answer, status string) (AgentMessage, err
 		switch {
 		case f.done:
 			// Answered on the screen meanwhile: kept, nothing to do.
-		case status != "answered":
-			// The asking session could not answer (its turn failed, the
-			// workbench restarted): the question waits for the user.
+		case status != "answered" || auto:
+			// The asking session did not answer (it never replied, the
+			// message did not reach it): the question waits for the user.
 			m.emit(f.r.session.ID, "notice", map[string]any{"text": "The session that asked could not answer; the question waits for you.", "tone": "warn"})
 			replyStatus = "undeliverable"
 		default:
@@ -545,31 +663,52 @@ func (m *Manager) sendAnswer(id, from, answer, status string) (AgentMessage, err
 		}
 		return m.updateMessage(id, func(x *AgentMessage) {
 			x.Status, x.Reply, x.ReplyStatus, x.ReplyTo = status, answer, replyStatus, x.From
+			x.Auto = x.Auto || auto
 			x.Answered = time.Now().UTC().Format(time.RFC3339Nano)
 			if x.ToSession == "" {
 				x.ToSession = from
 			}
 		})
 	}
-	// Who answers, as it was asked (an assistant's name, or a session's
-	// title then); the session's own title may be the message itself.
-	label := strings.ReplaceAll(strings.ReplaceAll(v.ToLabel, "]", ")"), "\n", " ")
-	text := "[Reply from " + label + " · session " + shortID(from) + " · to your message " + v.ID + "]\n\n" + answer
+	text := replyText(v, from, answer, auto)
 	// Kept before it is sent: the sender's turn may start (and say it was
 	// delivered) before this returns.
-	if _, err := m.updateMessage(id, func(x *AgentMessage) {
+	dropped := false
+	if v, err = m.updateMessage(id, func(x *AgentMessage) {
+		if auto && x.Status != "working" {
+			dropped = true
+			return
+		}
 		if x.Status == "answered" && x.Reply != "" {
-			// A later answer adds to the first.
+			// A later reply adds to the earlier ones.
 			answer = x.Reply + "\n\n" + answer
 		}
-		x.Status, x.Reply, x.ReplyStatus = status, answer, "sending"
+		x.Status, x.Reply, x.ReplyStatus, x.Outgoing = status, answer, "sending", text
+		x.Auto = x.Auto || auto
 		x.Answered = time.Now().UTC().Format(time.RFC3339Nano)
 		if x.ToSession == "" {
 			x.ToSession = from
 		}
-	}); err != nil {
+	}); err != nil || dropped {
 		return v, err
 	}
+	return m.deliverReply(v, text)
+}
+
+// replyText is a reply as its sender gets it.
+func replyText(v AgentMessage, from, answer string, auto bool) string {
+	// Who answers, as it was asked (an assistant's name, or a session's
+	// title then); the session's own title may be the message itself.
+	label := strings.ReplaceAll(strings.ReplaceAll(v.ToLabel, "]", ")"), "\n", " ")
+	head := "[Reply from " + label + " · session " + shortID(from) + " · to your message " + v.ID
+	if auto {
+		head += " · automatic"
+	}
+	return head + "]\n\n" + answer
+}
+
+// deliverReply hands one reply (text, as replyText made it) to the sender.
+func (m *Manager) deliverReply(v AgentMessage, text string) (AgentMessage, error) {
 	replyTo, replyStatus := "", "undeliverable"
 	if v.From != "" {
 		dest, dir := m.answerDestination(v)
@@ -594,7 +733,7 @@ func (m *Manager) sendAnswer(id, from, answer, status string) (AgentMessage, err
 			replyStatus = "queued"
 		}
 	}
-	return m.updateMessage(id, func(x *AgentMessage) {
+	return m.updateMessage(v.ID, func(x *AgentMessage) {
 		x.ReplyTo = replyTo
 		if x.ReplyStatus == "sending" {
 			x.ReplyStatus = replyStatus
@@ -647,8 +786,9 @@ func (m *Manager) PendingAsks(session string) []AgentMessage {
 }
 
 // recoverMessages after a start: what was queued is sent again (queues
-// live in memory); an ask a turn was handling when the workbench stopped
-// is not done again: its sender is told.
+// live in memory), and replies not delivered yet. A message the receiver
+// was working on is left to the fallback, which says the workbench
+// restarted.
 func (m *Manager) recoverMessages() {
 	since := time.Now().Add(-7 * 24 * time.Hour).UTC().Format(time.RFC3339Nano)
 	// Only what was left before this start: newer messages are on their way.
@@ -661,18 +801,24 @@ func (m *Manager) recoverMessages() {
 	for _, v := range list {
 		switch {
 		case v.ReplyStatus == "queued" || v.ReplyStatus == "sending":
-			m.updateMessage(v.ID, func(x *AgentMessage) { x.ReplyStatus = "" })
-			m.sendAnswer(v.ID, v.ToSession, v.Reply, v.Status)
+			// Only the reply on its way, as it was (older records: all).
+			text := v.Outgoing
+			if text == "" {
+				text = replyText(v, v.ToSession, v.Reply, v.Auto)
+			}
+			m.updateMessage(v.ID, func(x *AgentMessage) { x.ReplyStatus = "sending" })
+			m.deliverReply(v, text)
 		case v.Status == "queued":
 			t, err := m.messageTarget(v.To)
 			if err != nil {
-				m.sendAnswer(v.ID, v.ToSession, fmt.Sprintf("(Workbench: not delivered after a restart: %v.)", err), "failed")
+				m.sendAnswer(v.ID, v.ToSession, fmt.Sprintf("(Workbench: not delivered after a restart: %v.)", err), "failed", false)
 				continue
 			}
 			m.deliverMessage(v, t)
 		case v.Status == "working" && v.Kind == "ask":
-			m.sendAnswer(v.ID, v.ToSession, "(Workbench: Agent Workbench restarted while this was being worked on, so it may be half done. Its session is "+shortID(v.ToSession)+": check there, then ask again if needed.)", "failed")
+			m.updateMessage(v.ID, func(x *AgentMessage) { x.LastEnd = "Agent Workbench restarted while it worked on this" })
 		case v.Status == "working":
+			// An older tell.
 			m.updateMessage(v.ID, func(x *AgentMessage) { x.Status = "told" })
 		}
 	}

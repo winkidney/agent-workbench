@@ -76,8 +76,8 @@ func (m *Manager) forgetDeleted(id string) error {
 		if r.routineRun != "" {
 			go m.endTagged(r.routineRun, id, "its session was deleted")
 		}
-		for _, tag := range dropSteered(r) {
-			go m.endTagged(tag, id, "its session was deleted")
+		if r.turn {
+			go m.noteLastWords(id, "", "its session was deleted", nil, true)
 		}
 	}
 	delete(m.sessions, id)

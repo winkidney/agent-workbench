@@ -356,12 +356,23 @@ func TestAForwardedQuestionIsAnsweredByTheAskingSession(t *testing.T) {
 	// A failed turn's text is not an answer: the question waits.
 	m.forwarded.add("m-failed", forwarded{r: r, key: "q", request: request, agent: "claude", questions: qs, rule: "pair"})
 	m.store.saveMessage(AgentMessage{ID: "m-failed", Kind: "ask", From: "someone", To: "x", Text: "?", Status: "queued", Created: msg.Created})
-	m.sendAnswer("m-failed", "someone", "(Workbench: no answer)", "failed")
+	m.sendAnswer("m-failed", "someone", "(Workbench: no answer)", "failed", false)
 	m.mu.Lock()
 	_, waiting := r.pending["q"]
 	m.mu.Unlock()
 	if !waiting {
 		t.Fatal("a failed turn answered the question")
+	}
+	// Last words forwarded because the asker never replied are not an
+	// answer either.
+	m.forwarded.add("m-auto", forwarded{r: r, key: "q", request: request, agent: "claude", questions: qs, rule: "pair"})
+	m.store.saveMessage(AgentMessage{ID: "m-auto", Kind: "ask", From: "someone", To: "x", Text: "?", Status: "working", Created: msg.Created})
+	m.sendAnswer("m-auto", "someone", "#2 probably", "answered", true)
+	m.mu.Lock()
+	_, waiting = r.pending["q"]
+	m.mu.Unlock()
+	if !waiting {
+		t.Fatal("forwarded last words answered the question")
 	}
 	// A later request that reused the key is not answered with this.
 	m.forwarded.add("m-stale", forwarded{r: r, key: "q", request: map[string]any{}, agent: "claude", questions: qs, rule: "pair"})
@@ -369,7 +380,7 @@ func TestAForwardedQuestionIsAnsweredByTheAskingSession(t *testing.T) {
 		t.Fatal("answered another request with the same key")
 	}
 	m.forwarded.add(msg.ID, forwarded{r: r, key: "q", request: request, agent: "claude", questions: qs, rule: "pair"})
-	if _, err := m.sendAnswer(msg.ID, "someone", "1: #2\n2: a quick look", "answered"); err != nil {
+	if _, err := m.sendAnswer(msg.ID, "someone", "1: #2\n2: a quick look", "answered", false); err != nil {
 		t.Fatal(err)
 	}
 	got := waitInput(t, p, controlResponse("q"))
@@ -384,7 +395,7 @@ func TestAForwardedQuestionIsAnsweredByTheAskingSession(t *testing.T) {
 	m.forwarded.add("m-late", forwarded{r: r, key: "q2", request: request, agent: "claude", questions: qs, rule: "pair"})
 	m.store.saveMessage(AgentMessage{ID: "m-late", Kind: "ask", From: "someone", To: "x", Text: "?", Status: "queued", Created: msg.Created})
 	m.forwarded.dropFor(r, "q2")
-	if v, err := m.sendAnswer("m-late", "someone", "#1", "answered"); err != nil || v.Reply != "#1" || v.ReplyStatus != "delivered" {
+	if v, err := m.sendAnswer("m-late", "someone", "#1", "answered", false); err != nil || v.Reply != "#1" || v.ReplyStatus != "delivered" {
 		t.Fatalf("late answer: %+v %v", v, err)
 	}
 	if !strings.Contains(msg.Text, "1. Which PR?\n   Options: #1 / #2") || !strings.Contains(msg.Text, "starting with its number") {
@@ -467,7 +478,7 @@ func TestQuestionsGoBackToTheSessionThatAsked(t *testing.T) {
 		_, ok := m.forwarded.byID[fwd.ID]
 		return ok
 	})
-	if _, err := m.sendAnswer(fwd.ID, asker.session.ID, "#2", "answered"); err != nil {
+	if _, err := m.sendAnswer(fwd.ID, asker.session.ID, "#2", "answered", false); err != nil {
 		t.Fatal(err)
 	}
 	got := waitInput(t, p, func(v map[string]any) bool { return fmt.Sprint(v["id"]) == "q1" && v["result"] != nil })
